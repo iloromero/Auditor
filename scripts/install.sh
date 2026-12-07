@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Install Auditor for the current Linux user: Python environment, Gitleaks, folders and systemd user units.
+#
+#   scripts/install.sh [--port 8113] [--listen 0.0.0.0] [--tls self-signed|proxy] [--https-url URL] [--no-units]
+#
+#   --tls self-signed  (default) serve HTTPS directly with a certificate generated in .private/.
+#                      Browsers warn once about the self-signed certificate.
+#   --tls proxy        serve plain HTTP on the port for a local reverse proxy (Caddy, nginx) that provides HTTPS
+#                      and forwards from 127.0.0.1. Pass --https-url with the proxy's address.
+#   --no-units         prepare everything but do not install or start the systemd units.
+#
+# Needs: Linux with systemd (user session), Python 3.12, openssl, and either the vendor/wheels folder (offline) or
+# internet access for PyPI and the Gitleaks release. Optional system tools: pdftotext (poppler-utils),
+# tesseract-ocr, bsdtar (libarchive-tools), libmagic, Docker or Podman (deep database mode).
+set -euo pipefail
+
+HOME_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PORT=8113
+LISTEN=0.0.0.0
+TLS=self-signed
+HTTPS_URL=""
+UNITS=1
+GITLEAKS_VERSION=8.30.1
+GITLEAKS_X64_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port) PORT="$2"; shift 2 ;;
+    --listen) LISTEN="$2"; shift 2 ;;
+    --tls) TLS="$2"; shift 2 ;;
+    --https-url) HTTPS_URL="$2"; shift 2 ;;
+    --no-units) UNITS=0; shift ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+case "$TLS" in self-signed|proxy) ;; *) echo "--tls must be self-signed or proxy" >&2; exit 2 ;; esac
+cd "$HOME_DIR"
+umask 077
+
+echo "1/5 Folders"
+mkdir -p Target Output state .private tools/bin tools/reference work
+chmod 700 state .private work
+# Per-user private settings: the evidence key and model key files live outside the Auditor folder.
+mkdir -p "$HOME/.config/auditor/keys"
+chmod 700 "$HOME/.config/auditor" "$HOME/.config/auditor/keys"
+
+echo "2/5 Python environment (.venv, Python 3.12)"
+if [ ! -x .venv/bin/python ]; then
+  PY="$(command -v python3.12 || true)"
+  [ -n "$PY" ] || { echo "Python 3.12 is required (python3.12 not found)." >&2; exit 1; }
+  "$PY" -m venv .venv
+fi
+if [ -d vendor/wheels ]; then
+  .venv/bin/pip install --quiet --no-index --find-links vendor/wheels -r requirements.lock
+else
+  .venv/bin/pip install --quiet -r requirements.lock
+fi
+cat > .venv/bin/auditor <<'WRAPPER'
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+exec .venv/bin/python -m auditor.cli "$@"
+WRAPPER
+chmod 755 .venv/bin/auditor
+
+echo "3/5 Gitleaks $GITLEAKS_VERSION"
+if [ ! -x tools/bin/gitleaks ]; then
+  case "$(uname -m)" in
+    x86_64) ARCH=x64 ;;
+    aarch64|arm64) ARCH=arm64 ;;
+    *) echo "No Gitleaks build for $(uname -m); Gitleaks checks stay off." >&2; ARCH="" ;;
+  esac
+  if [ -n "$ARCH" ]; then
+    TMP="$(mktemp -d)"
+    BASE_URL="https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION"
+    FILE="gitleaks_${GITLEAKS_VERSION}_linux_${ARCH}.tar.gz"
+    if curl -fsSL -o "$TMP/$FILE" "$BASE_URL/$FILE" && curl -fsSL -o "$TMP/checksums.txt" "$BASE_URL/gitleaks_${GITLEAKS_VERSION}_checksums.txt"; then
+      EXPECTED="$(grep " $FILE\$" "$TMP/checksums.txt" | cut -d' ' -f1)"
+      [ "$ARCH" = x64 ] && EXPECTED="$GITLEAKS_X64_SHA256"
+      ACTUAL="$(sha256sum "$TMP/$FILE" | cut -d' ' -f1)"
+      if [ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ]; then
+        tar -xzf "$TMP/$FILE" -C "$TMP" gitleaks LICENSE
+        install -m 755 "$TMP/gitleaks" tools/bin/gitleaks
+        mkdir -p tools/licenses && cp "$TMP/LICENSE" tools/licenses/gitleaks-LICENSE
+      else
+        echo "Gitleaks checksum did not match; not installed." >&2
+      fi
+    else
+      echo "Could not download Gitleaks; Gitleaks checks stay off until tools/bin/gitleaks exists." >&2
+    fi
+    rm -rf "$TMP"
+  fi
+fi
+
+echo "4/5 Local keys and reference data"
+.venv/bin/python -c "from auditor.config import installation_paths as p; x = p(); x.prepare(); x.evidence_key()"
+if [ ! -e tools/reference/PSL.json ]; then
+  echo "    Offline reference data is missing. When this computer may use the internet, run: .venv/bin/auditor update-data"
+fi
+
+SERVER_OPTIONS="--proxy-headers --forwarded-allow-ips 127.0.0.1,::1"
+if [ "$TLS" = self-signed ]; then
+  if [ ! -s .private/tls.key ]; then
+    NAME="$(hostname -f 2>/dev/null || hostname)"
+    IPS="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9.]+$' | sed 's/^/IP:/' | paste -sd, -)"
+    openssl req -x509 -newkey rsa:3072 -nodes -days 825 -subj "/CN=$NAME" \
+      -addext "subjectAltName=DNS:$NAME,DNS:localhost,IP:127.0.0.1${IPS:+,$IPS}" \
+      -keyout .private/tls.key -out .private/tls.crt 2>/dev/null
+    chmod 600 .private/tls.key .private/tls.crt
+  fi
+  SERVER_OPTIONS="--ssl-keyfile $HOME_DIR/.private/tls.key --ssl-certfile $HOME_DIR/.private/tls.crt"
+  HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [ -n "$HTTPS_URL" ] || HTTPS_URL="https://${HOST_IP:-localhost}:$PORT/"
+fi
+ENVIRONMENT=""
+[ -n "$HTTPS_URL" ] && ENVIRONMENT="Environment=AUDITOR_HTTPS_URL=$HTTPS_URL"
+
+echo "5/5 systemd user units"
+if [ "$UNITS" = 1 ]; then
+  UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  mkdir -p "$UNIT_DIR"
+  sed -e "s#@AUDITOR_HOME@#$HOME_DIR#g" -e "s#@SERVER_OPTIONS@#$SERVER_OPTIONS#" -e "s#^@ENVIRONMENT@\$#$ENVIRONMENT#" \
+      -e '/^# Template:/d;/^# ~\/.config/d' systemd/auditor-web.service > "$UNIT_DIR/auditor-web.service"
+  sed -e "s#@LISTEN@#$LISTEN:$PORT#" -e '/^# Template:/d' systemd/auditor-web.socket > "$UNIT_DIR/auditor-web.socket"
+  chmod 644 "$UNIT_DIR/auditor-web.service" "$UNIT_DIR/auditor-web.socket"
+  systemctl --user daemon-reload
+  systemctl --user enable --now auditor-web.socket
+  systemctl --user restart auditor-web.service 2>/dev/null || true
+  echo "    Installed. Keep it running after logout with: loginctl enable-linger $USER (needs an administrator once)."
+fi
+echo
+echo "Done. Put files to audit in $HOME_DIR/Target and open ${HTTPS_URL:-the HTTPS address of your reverse proxy}."

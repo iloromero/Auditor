@@ -1,0 +1,31 @@
+# Template: scripts/install.sh replaces @AUDITOR_HOME@, @SERVER_OPTIONS@ and @ENVIRONMENT@ and installs the result in
+# ~/.config/systemd/user/. Do not copy this file unchanged.
+[Unit]
+Description=Auditor dashboard
+Requires=auditor-web.socket
+After=auditor-web.socket
+
+[Service]
+Type=simple
+WorkingDirectory=@AUDITOR_HOME@
+@ENVIRONMENT@
+ExecStart=@AUDITOR_HOME@/.venv/bin/python -B -m uvicorn auditor.web:app --fd 3 @SERVER_OPTIONS@ --no-access-log --no-server-header
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateMounts=yes
+TemporaryFileSystem=@AUDITOR_HOME@:ro,mode=0755
+BindReadOnlyPaths=@AUDITOR_HOME@/auditor @AUDITOR_HOME@/.venv
+BindPaths=@AUDITOR_HOME@/state @AUDITOR_HOME@/Output @AUDITOR_HOME@/.private
+PrivateTmp=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-@AUDITOR_HOME@/Target
+ReadWritePaths=@AUDITOR_HOME@/state @AUDITOR_HOME@/Output @AUDITOR_HOME@/.private
+LimitCORE=0
+
+[Install]
+WantedBy=default.target

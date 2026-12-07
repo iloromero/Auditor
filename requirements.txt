@@ -1,0 +1,31 @@
+# Auditor top-level dependencies (installed 2026-12-04; exact versions in requirements.lock)
+# Web app / API
+fastapi
+uvicorn[standard]
+httpx
+argon2-cffi
+# Report
+python-docx
+# Detection rule packs
+detect-secrets        # Yelp, Apache-2.0
+presidio-analyzer     # Microsoft, MIT (uses spaCy model en_core_web_lg)
+spacy
+google-re2            # linear-time regex: no catastrophic backtracking on hostile input
+# Parsers
+defusedxml            # safe XML (no entity expansion / XXE)
+openpyxl
+pdfplumber
+py7zr
+olefile
+pydicom
+hl7
+pyyaml
+charset-normalizer
+python-magic
+# Runtime / tests
+psutil
+pytest
+pytesseract
+# v2: database files and synthetic-name detection
+duckdb                # MIT
+faker                 # MIT (offline name lists only)

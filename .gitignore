@@ -1,0 +1,14 @@
+# Installation data: never in the repository
+/Target/
+/Output/
+/.private/
+/state/
+/work/
+# Rebuilt by scripts/install.sh and auditor update-data
+/.venv/
+/vendor/
+/tools/bin/
+/tools/reference/
+/tools/tldextract-cache/
+.pytest_cache/
+__pycache__/

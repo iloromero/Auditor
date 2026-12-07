@@ -1,0 +1,7 @@
+# auditor-mdbtools: reads Microsoft Access files offline. mdbtools is GPL and is used only as an external
+# program inside this disposable container; Auditor does not link to it.
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends mdbtools \
+    && rm -rf /var/lib/apt/lists/* && useradd -u 10001 -M -s /usr/sbin/nologin reader
+USER reader
+ENTRYPOINT []

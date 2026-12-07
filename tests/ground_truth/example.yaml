@@ -1,0 +1,59 @@
+# Example ground truth for the synthetic fixture corpus "tests/fixtures/corpus".
+# It shows the format scripts/evaluate.py reads. Write one like it for your own test corpus and keep it in
+# .private/ground-truth.yaml (not in the repository), because a ground truth describes the files it was written for.
+# Paths are relative to the corpus folder.
+#
+# - must_find: must appear as a Real finding (or Needs review when needs_review_allowed is true), at least min_severity.
+# - acceptable_low: may appear, but never as high or critical.
+# - must_inspect: must be fully inspected, not skipped or partial.
+# - must_not_flag: must appear only as Placeholder or Not sensitive, or not at all. "values" narrows it to exact values,
+#   compared through the installation's keyed hashes.
+# - qualification (optional): labels for scripts/qualification_set.py, as [rule, path fragment] pairs.
+# - targets: limits for the whole audit.
+
+must_find:
+  - id: canary-api-key
+    category: Secrets
+    rule: credential-assignment
+    path: config.env
+    line: 1
+    min_severity: high
+    why: "A hard-coded API key in a configuration file."
+  - id: copied-credential
+    category: Secrets
+    rule: credential-assignment
+    path: service/app.env
+    min_severity: high
+    why: "The same kind of credential in a second service."
+  - id: debug-mode
+    category: Security
+    rule: debug-enabled
+    path: config.env
+    min_severity: medium
+    why: "DEBUG=True in deployed configuration."
+  - id: patient-names
+    category: PHI
+    path: clinic.csv
+    needs_review_allowed: true
+    why: "A patient_name column next to clinical columns."
+
+acceptable_low: []
+
+must_inspect:
+  - path: clinic.csv
+  - path: config.env
+  - path: service/app.env
+
+must_not_flag:
+  - {path: clinic.csv, values: ["123-45-6789"], why: "A published example SSN."}
+  - {path: clinic.csv, values: ["TEST-MRN-44"], why: "A test MRN."}
+
+qualification:
+  real:
+    - [credential-assignment, "config.env"]
+  ambiguous: []
+
+targets:
+  visible_grouped_findings_max: 10
+  rules_only_scan_seconds_max: 120
+  full_audit_with_models_minutes_max: 15

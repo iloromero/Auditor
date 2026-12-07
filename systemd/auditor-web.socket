@@ -1,0 +1,10 @@
+# Template: scripts/install.sh replaces @LISTEN@ (address:port) and installs the result in ~/.config/systemd/user/.
+[Unit]
+Description=Auditor dashboard listener
+
+[Socket]
+ListenStream=@LISTEN@
+NoDelay=yes
+
+[Install]
+WantedBy=sockets.target

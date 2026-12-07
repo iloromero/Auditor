@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auditor</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script defer src="/dashboard.js"></script>
+</head>
+<body>
+  <section class="gate" id="signin">
+    <main class="gate-panel">
+      <div class="wordmark"><span class="mark" aria-hidden="true"></span>Auditor</div>
+      <h1>Auditor is locked</h1>
+      <p class="lock-note">The screen locks after a period without use so findings are not left on display.</p>
+      <p id="transport" hidden>Open Auditor over HTTPS to unlock. <a id="https-link" hidden>Open Auditor over HTTPS</a></p>
+      <form id="login-form" hidden>
+        <label id="password-row" hidden>Password <input type="password" id="unlock-password" autocomplete="current-password" maxlength="256"></label>
+        <button type="submit" id="unlock">Unlock</button>
+      </form>
+      <p id="login-error" class="notice" role="alert"></p>
+    </main>
+  </section>
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="wordmark"><span class="mark" aria-hidden="true"></span>Auditor</div>
+      <nav class="topnav" aria-label="Main">
+        <a id="nav-audits" href="#/audits" class="topnav-link">Audits</a>
+        <a id="model-settings" href="#/settings/models" class="topnav-link">Settings</a>
+        <a id="about" href="#/about" class="topnav-link">About</a>
+        <button class="topnav-theme" id="theme-toggle" type="button" aria-pressed="false" aria-label="Dark mode" title="Switch to dark mode">
+          <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+          <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
+        </button>
+        <button class="topnav-lock" id="logout" type="button"><span aria-hidden="true" class="lock-glyph"></span>Lock</button>
+      </nav>
+    </header>
+    <main class="shell" id="audits-view">
+      <aside class="history" aria-label="Audit history">
+        <div class="history-actions">
+          <button class="wide danger-wide" id="reset-audits" type="button" aria-describedby="reset-help">Delete all</button>
+          <p id="reset-help">Empties Target and removes audit history, reports and audit files.</p>
+          <button id="preview" class="wide" type="button" aria-describedby="new-help">New audit</button>
+          <p id="new-help">Removes audit history, reports and audit files, then scans Target.</p>
+        </div>
+        <div class="run-options">
+          <label class="review-switch"><input id="model-review" type="checkbox" role="switch" aria-describedby="model-review-help" checked> Use local models</label> <button type="button" class="info" data-info="use-models"><span aria-hidden="true">i</span></button>
+          <p id="model-review-help">Applies to the next audit. The file scan always runs.</p>
+        </div>
+        <h2>Audit history</h2>
+        <div id="history"></div>
+        <details class="history-help"><summary>Status and scope</summary>
+          <p><strong>Incomplete</strong> means an audit or model review ended with work outstanding. Saved findings may still be available.</p>
+          <p><strong>Synthetic fixtures</strong> are test inputs. <strong>Auditor/Target</strong> is the staged audit scope.</p>
+        </details>
+      </aside>
+      <section class="workspace" aria-label="Audit workspace">
+        <p id="error" role="alert" class="notice"></p>
+        <p id="model-success" class="settings-status" role="status"></p>
+        <div id="empty" class="empty">
+          <h1>Audit the input folder</h1>
+          <p>Copy a server tree, shared folder or archive into <code>Auditor/Target</code>, then start an audit.</p>
+        </div>
+        <div id="audit" hidden>
+          <div class="run-header">
+            <div><p id="audit-date" class="eyebrow"></p><h1 id="audit-status"></h1></div>
+            <div class="actions">
+              <button id="cancel" class="secondary" hidden>Cancel</button>
+              <button id="resume" class="secondary" hidden>Resume review</button>
+              <button id="finalize" class="secondary" hidden>Finalize without model review</button>
+              <a id="download" class="button" hidden>Download Word report</a>
+            </div>
+          </div>
+          <section class="progress-card" aria-labelledby="progress-label">
+            <h2 id="progress-label">Progress</h2>
+            <p id="scope-totals" class="scope-totals" hidden></p>
+            <div id="stage-progress"></div>
+            <p id="progress-text"></p>
+            <p id="review-note"></p>
+            <p id="review-summary" class="review-summary"></p>
+            <p id="comparison" class="filter-help"></p>
+            <div id="model-activity" class="model-activity" aria-label="Model activity"></div>
+            <details id="model-status" class="model-status">
+              <summary>Model configuration and audit status</summary>
+              <h3>Helper settings for the next run</h3>
+              <ul id="configured-helpers" aria-live="polite"></ul>
+              <p>Auditor checks enabled helpers when an audit starts or review resumes.</p>
+              <details id="audit-model-history" hidden>
+                <summary>Model status recorded for this audit</summary>
+                <ul id="models"></ul>
+              </details>
+            </details>
+          </section>
+          <h2 class="with-info">Findings by file <button type="button" class="info" data-info="categories"><span aria-hidden="true">i</span></button></h2>
+          <div class="categories" id="categories"></div>
+          <div id="finding-panel" hidden>
+            <div class="filters">
+              <label><span class="label-text">Severity <button type="button" class="info" data-info="severity"><span aria-hidden="true">i</span></button></span><select id="severity"><option value="">All</option><option>critical</option><option>high</option><option>medium</option><option>low</option></select></label>
+              <label><span class="label-text">Confidence <button type="button" class="info" data-info="confidence"><span aria-hidden="true">i</span></button></span><select id="confidence"><option value="">All</option><option>high</option><option>medium</option><option>low</option></select></label>
+              <label><span class="label-text">Source</span><select id="source"><option value="">All</option><option>rules</option><option value="model">Model</option><option>both</option></select></label>
+              <label><span class="label-text">Show</span><select id="verdict"><option value="visible">Real and needs review</option><option value="real">Real only</option><option value="review">Needs review only</option><option value="hidden">Hidden as placeholder</option><option value="all">All verdicts</option></select></label>
+              <label><span class="label-text">Sort by</span><select id="sort"><option value="severity">Severity</option><option value="path">Path</option></select></label>
+            </div>
+            <p class="filter-help">Auditor shows <strong>Real</strong> and <strong>Needs review</strong> findings. Placeholders, example values and things that are not sensitive stay in the audit but are hidden. <button id="hidden-toggle" type="button" class="quiet">Hidden as placeholder (0)</button></p>
+            <p id="findings-scope" class="findings-scope">All categories</p>
+            <div id="findings"></div>
+            <div class="pagination"><button id="f-prev" class="quiet">Previous</button><span id="f-page"></span><button id="f-next" class="quiet">Next</button></div>
+          </div>
+          <section class="coverage">
+            <div class="coverage-heading"><h2 class="with-info">Inspection coverage <button type="button" class="info" data-info="coverage"><span aria-hidden="true">i</span></button></h2><label><input id="gaps" type="checkbox" checked> Show gaps only</label></div>
+            <p class="filter-help">Show gaps only hides fully inspected inputs and keeps skipped, partial, failed and pending-review entries visible.</p>
+            <div id="coverage"></div>
+            <div class="pagination"><button id="c-prev" class="quiet">Previous</button><span id="c-page"></span><button id="c-next" class="quiet">Next</button></div>
+          </section>
+        </div>
+      </section>
+    </main>
+    <main class="settings-view about-view" id="about-view" hidden>
+      <div class="settings-top">
+        <a class="back-link" id="about-back" href="#/audits"><span aria-hidden="true">←</span> Back to audits</a>
+        <h1 id="about-title">About Auditor</h1>
+        <p class="settings-lede">Auditor inspects a staged copy of files for sensitive data, credentials and security exposures. Review the affected files, verify representative examples, and use the recommended actions to prioritize remediation.</p>
+      </div>
+      <div class="settings-layout">
+        <nav class="settings-nav about-nav" id="about-nav" aria-label="About topics"></nav>
+        <article class="settings-section about-article" id="about-article" aria-labelledby="about-title">
+      <h2 id="about-offline-inspection">Offline inspection</h2>
+      <p>Offline workers count files and subfolders in the staged tree, extract content from supported formats, and apply rules as they scan. Items inside archives appear separately in inspection coverage.</p>
+      <ul class="about-checks">
+        <li><strong>Gitleaks and detect-secrets</strong> look for credential patterns such as API keys, password assignments and strings that resemble generated tokens.</li>
+        <li><strong>Microsoft Presidio</strong> helps recognize personal data such as names, email addresses and phone numbers.</li>
+        <li><strong>Local OSV reference data</strong> lets Auditor check pinned dependency versions against known vulnerability advisories.</li>
+        <li><strong>Auditor’s built-in rules</strong> check for sensitive fields and risky settings and validate identifiers with checksums where applicable.</li>
+      </ul>
+      <p>Auditor records rule findings as the scan runs. They remain available when model review is off or unavailable. <strong>Settings → Detection sensitivity</strong> turns each tool on or off and sets its thresholds, and lists your organization's own domains and hosts so they are judged correctly.</p>
+      <h2 id="about-local-model-review-and-coverage">Local model review and coverage</h2>
+      <p>Every finding is <strong>Real</strong>, <strong>Needs review</strong> or <strong>Placeholder / not sensitive</strong>. Deterministic rules decide first and recognize placeholder and fake data. Local models then judge uncertain findings, confirm real ones, double-check placeholders and correlate findings across files. A model works on a type of finding only after it qualifies on a labeled test set; <strong>Settings → Model qualification</strong> runs the test on this installation's own model servers and shows the results. A fresh installation starts with no results, so audits use the rules alone until you run it. Models can raise a placeholder only to Needs review, can lower a rule-Real finding only to Needs review, and never change vendor keys, private keys or validated identifiers in labeled columns.</p>
+      <p><strong>Settings → Models</strong> sets one primary model and up to two helpers, each on its own serving endpoint on this machine or your private network. Enter their addresses or use <strong>Discover local models</strong>. A server that needs a key reads it from a file in <code>~/.config/auditor/keys/</code>, and a helper can have quiet hours when it is not used. With no model set, or with <strong>Use local models</strong> switched off, audits run on the rules alone.</p>
+      <p><strong>Inspection coverage</strong> shows how far Auditor got with each input. An encrypted archive may be skipped, and a file that reaches a read limit may be partial. Pending model review means the rules-based scan recorded observations that still await correlation. <strong>Show gaps only</strong> filters the list to these kinds of entries.</p>
+      <h2 id="about-where-data-goes">Where data goes</h2>
+      <p>Auditor mounts <code>Target</code> read-only for scans, previews, and original-evidence checks. <strong>New audit</strong> removes previous audit records, Word reports and temporary audit files before it scans. <strong>Delete all</strong> also empties the staged <code>Target</code> folder after you confirm it. Both keep your settings, false-positive rules and custom patterns.</p>
+      <p>Audit workers operate offline. Auditor keeps working data and reports on this workstation. The local model servers you configure in Settings → Models receive the values and nearby lines of the findings they review, in memory only; Auditor does not store model requests or responses. Saved findings and reports hold masked examples. Authorized operators can check original values through the HTTPS dashboard. <strong>Test rule</strong> and <strong>Test pattern</strong> also show actual values and lines from <code>Target</code>, on screen only; they store nothing, and the values or pattern you are testing reach the offline worker through an owner-only temporary file that is deleted afterwards, never on a command line.</p>
+      <p>By default the HTTPS dashboard has no password: anyone who can reach its address can press <strong>Unlock</strong>. You can set an optional unlock password in <strong>Settings → Screen lock</strong>; Auditor keeps only a salted hash of it, wrong guesses are slowed down, and <code>.venv/bin/auditor clear-password</code> on the workstation removes a forgotten one. The dashboard locks its screen after the idle time set in <strong>Settings → Screen lock</strong>, or when you press <strong>Lock</strong>, and clears any original values it was showing. Auditor stores the local key used to create opaque evidence references in <code>~/.config/auditor/</code>, readable only by the account that runs Auditor.</p>
+      <h2 id="about-false-positive-rules">False-positive rules</h2>
+      <p><strong>Mark as false positive</strong> on a finding, or <strong>Settings → False-positive rules</strong>, tells new audits that matching findings are test or example data, and marks them Placeholder or Not sensitive. The same screen switches the built-in placeholder checks on or off, and lists your rules with a switch and Delete for each. <strong>Add a rule</strong> shows example text for the chosen finding type, and <strong>? How rules work</strong> explains the matching in full. <strong>Test rule</strong> checks a rule before you save it: it explains wrong fields, applies the rule to a sample of the files in Target, shows the values Auditor detected there exactly as found, and says why a rule would hide nothing. Rules never hide vendor-format keys or private keys. <strong>Confirm real</strong> overrides a verdict in the current audit.</p>
+      <h2 id="about-custom-patterns">Custom patterns</h2>
+      <p><strong>Settings → Custom patterns</strong> finds values specific to your organization in every file, including source code, HTML, documents, archives and database cells: exact values such as particular names, formats such as <code>MRN-#######</code>, or regular expressions. <strong>? How custom patterns work</strong> explains how to write each type. <strong>Test pattern</strong> tries a pattern before you save it: it explains mistakes, warns when it also matches ordinary text such as dates, shows its actual matches in Target with their lines, and confirms them with the audit engine. The patterns, including exact names, stay in Auditor's owner-only <code>state</code> folder.</p>
+      <h2 id="about-install-on-another-machine">Install on another machine</h2>
+      <p>Auditor runs on Linux with systemd. Copy or clone the Auditor folder and run <code>scripts/install.sh</code>; it creates the Python environment, downloads and verifies Gitleaks, and starts the dashboard over HTTPS. On Windows or macOS, use a Linux virtual machine or WSL2 with systemd turned on. The README lists the options.</p>
+      <h2 id="about-refresh-offline-reference-data">Refresh offline reference data</h2>
+      <p>When no audit is running, use this command in a terminal on the Auditor workstation.</p>
+      <pre><code>cd /path/to/Auditor &amp;&amp; .venv/bin/auditor update-data</code></pre>
+      <ul>
+        <li><strong>Public Suffix List.</strong> Lists domain endings such as <code>.com</code> and <code>.co.uk</code>. Presidio uses the local copy to help recognize email addresses.</li>
+        <li><strong>OSV vulnerability advisories.</strong> List known vulnerabilities and affected software package versions. Auditor checks supported dependency files against local snapshots. You can limit the advisory downloads with options such as <code>--ecosystem PyPI --ecosystem npm</code>.</li>
+      </ul>
+      <p>The refresh connects to the public list providers over HTTPS and saves the downloads under <code>tools/reference/</code>. The requests contain no audit files, findings, or package names from your input. Future scans use the downloaded copies offline.</p>
+        </article>
+      </div>
+    </main>
+    <main class="settings-view" id="settings-view" hidden>
+      <div class="settings-top">
+        <a class="back-link" id="settings-back" href="#/audits"><span aria-hidden="true">←</span> Back to audits</a>
+        <h1 id="settings-title">Settings</h1>
+        <p class="settings-lede">Changes apply to the next audit unless a section says otherwise.</p>
+      </div>
+      <div class="settings-layout">
+        <nav class="settings-nav" aria-label="Settings sections">
+          <a href="#/settings/models" data-section="models"><span class="nav-title">Models</span><span class="nav-hint">Primary and helper servers</span></a>
+          <a href="#/settings/qualification" data-section="qualification"><span class="nav-title">Model qualification</span><span class="nav-hint">Which models may judge findings</span></a>
+          <a href="#/settings/rules" data-section="rules"><span class="nav-title">False-positive rules</span><span class="nav-hint">Hide test and example data</span></a>
+          <a href="#/settings/patterns" data-section="patterns"><span class="nav-title">Custom patterns</span><span class="nav-hint">Your own names and identifiers</span></a>
+          <a href="#/settings/detection" data-section="detection"><span class="nav-title">Detection sensitivity</span><span class="nav-hint">Tools and thresholds</span></a>
+          <a href="#/settings/lock" data-section="lock"><span class="nav-title">Screen lock</span><span class="nav-hint">Idle lock and password</span></a>
+        </nav>
+        <div class="settings-content">
+        <section class="settings-section" id="settings-models" data-section="models" hidden>
+    <h2 id="model-title">Models</h2>
+    <p>Set one primary model and up to two helpers, each on a separate serving endpoint. Enter their addresses or discover models on known local devices. Changes apply to the next audit or review resume.</p>
+    <div class="model-discovery">
+      <button class="secondary" id="discover-models" type="button">Discover local models</button>
+      <p id="discovery-status" class="filter-help" role="status"></p>
+      <div id="discovery-picker" hidden>
+        <label>Discovered model <select id="discovered-model"></select></label>
+        <label>Assign to <select id="discovered-slot"><option value="primary">Primary model</option><option value="helper1">Helper 1</option><option value="helper2">Helper 2</option></select></label>
+        <button class="secondary" id="assign-model" type="button">Fill slot</button>
+      </div>
+    </div>
+    <p class="filter-help" id="lane-help">Requested lanes is how many requests Auditor sends to a server at once. Each slot uses the lowest of its Requested lanes, its Server capacity (when filled in), the limit the server advertises (asked when an audit starts) and Auditor's limit of 8; the line under each slot shows the result. An Ollama server gets one lane unless Server capacity says it takes more.</p>
+    <form id="model-form">
+      <div id="model-fields"></div>
+      <p id="model-error" role="alert" class="notice"></p>
+      <div class="actions">
+        <button class="secondary" id="close-settings" type="button">Discard changes</button>
+        <button id="save-settings" type="submit">Save settings</button>
+      </div>
+    </form>
+        </section>
+        <section class="settings-section" id="settings-qualification" data-section="qualification" hidden>
+    <h2 id="qualification-title">Model qualification</h2>
+    <p>A local model judges a type of finding only after it proves itself on a labeled test set of real and fake examples. It must <strong>hide only fake data</strong> (at least 97% of what it calls placeholder or not sensitive is really fake) and <strong>keep real issues</strong> (it calls at least 95% of the real examples Real). For other types, and until a model qualifies, audits rely on the rules.</p>
+    <p class="filter-help">Each installation qualifies its own models on its own servers, so the results reflect its models and hardware. Run qualification again after you change a model in Settings → Models. It takes a few minutes per model, uses the built-in test set (plus your own, if you built one with <code>scripts/qualification_set.py</code>), never reads Target, and audits cannot start while it runs. To see every example in the set, run <code>.venv/bin/auditor test-set</code> on the workstation (add <code>--built-in</code> for only the built-in synthetic examples).</p>
+    <div class="qualification-actions">
+      <button type="button" class="secondary" id="qualification-run">Run qualification</button>
+      <p id="qualification-status" class="filter-help" role="status"></p>
+    </div>
+    <progress id="qualification-progress" hidden></progress>
+    <div id="qualification-body"></div>
+    <p id="qualification-error" class="notice" role="alert"></p>
+        </section>
+        <section class="settings-section" id="settings-rules" data-section="rules" hidden>
+    <h2 id="suppressions-title">False-positive rules</h2>
+    <p>New audits mark matching findings as placeholder or not sensitive and hide them. Audits that already ran keep their verdicts. Rules never apply to vendor-format keys or private keys.</p>
+    <h3>Built-in placeholder checks</h3>
+    <p class="filter-help">Auditor's own checks for example and test data. Turning one off shows more findings, judged on structure and context alone.</p>
+    <div id="builtin-body" class="rule-list"></div>
+    <h3>Your rules</h3>
+    <p class="filter-help">Created with <strong>Mark as false positive</strong> on a finding, or added below.</p>
+    <div id="suppressions-body" class="rule-list"></div>
+    <details id="suppression-add" class="rule-add">
+      <summary>Add a rule</summary>
+      <div class="rule-add-head"><p class="filter-help">Choose what the rule applies to; each field then shows an example for that type.</p>
+        <button type="button" class="secondary help-button" id="rule-help-button" aria-haspopup="dialog">? How rules work</button></div>
+      <form id="suppression-form">
+        <label><span class="label-text">Applies to <button type="button" class="info" data-info="rule-applies"><span aria-hidden="true">i</span></button></span><select name="family" id="suppression-family" required></select></label>
+        <label>Files (path pattern inside Target; empty means every file) <input name="path_pattern" maxlength="500" placeholder="e.g. tests/fixtures/*"></label>
+        <label>Only these values (optional, one per line; stored as hashes) <textarea name="values" rows="3" maxlength="25000" placeholder="Optional; one value per line"></textarea></label>
+        <label>Only this table column (optional) <input name="column" maxlength="120" placeholder="Optional"></label>
+        <label><span class="label-text">Mark as <button type="button" class="info" data-info="rule-mark"><span aria-hidden="true">i</span></button></span><select name="verdict"><option value="placeholder">Placeholder</option><option value="not_sensitive">Not sensitive</option></select></label>
+        <label>Reason <input name="reason" required minlength="3" maxlength="300" placeholder="e.g. Synthetic data generated by our test suite"></label>
+        <div class="actions"><button type="button" class="secondary" id="suppression-test">Test rule</button><button type="submit" id="suppression-save">Add rule</button></div>
+      </form>
+      <section id="rule-test-result" class="rule-test" aria-live="polite" hidden></section>
+    </details>
+    <p id="suppressions-error" class="notice" role="alert"></p>
+        </section>
+        <section class="settings-section" id="settings-patterns" data-section="patterns" hidden>
+    <h2 id="custom-title">Custom patterns</h2>
+    <p>Find values specific to your organization in every file, including source code, HTML and configuration. Changes apply to new audits. Patterns stay in Auditor's owner-only <code>state</code> folder.</p>
+    <div id="custom-body" class="rule-list"></div>
+    <details id="custom-editor" class="rule-add">
+      <summary id="custom-editor-title">Add a pattern</summary>
+      <div class="rule-add-head"><p class="filter-help">Grey text in an empty field is an example only. Use <strong>Test pattern</strong> to see what it matches in Target before saving.</p>
+        <button type="button" class="secondary help-button" id="pattern-help-button" aria-haspopup="dialog">? How custom patterns work</button></div>
+      <form id="custom-form">
+        <label>Name <input name="name" required maxlength="80" placeholder="e.g. Clinic MRN"></label>
+        <label><span class="label-text">Type <button type="button" class="info" data-info="pattern-type"><span aria-hidden="true">i</span></button></span>
+          <select name="kind" id="custom-kind">
+            <option value="exact">Exact values, such as full names</option>
+            <option value="format">Format, such as MRN-#######</option>
+            <option value="regex">Regular expression (advanced)</option>
+          </select>
+        </label>
+        <label id="custom-values-label">Values, one per line <textarea name="values" rows="4" maxlength="100000" placeholder="e.g. Jane Q Example"></textarea></label>
+        <label id="custom-pattern-label" hidden>Pattern <input name="pattern" maxlength="300" placeholder="e.g. MRN-#######"></label>
+        <p id="custom-help" class="filter-help">Exact values match whole words, ignoring case unless you choose otherwise; any spacing between words matches.</p>
+        <div class="custom-grid">
+          <label><span class="label-text">Category <button type="button" class="info" data-info="categories"><span aria-hidden="true">i</span></button></span><select name="category"><option>PHI</option><option>PII</option><option>Secrets</option><option>Security</option></select></label>
+          <label><span class="label-text">Severity <button type="button" class="info" data-info="severity"><span aria-hidden="true">i</span></button></span><select name="severity"><option>critical</option><option selected>high</option><option>medium</option><option>low</option></select></label>
+          <label><span class="label-text">Verdict <button type="button" class="info" data-info="pattern-verdict"><span aria-hidden="true">i</span></button></span><select name="verdict"><option value="real">Real</option><option value="review">Needs review</option></select></label>
+        </div>
+        <label class="inline-check"><input type="checkbox" name="case_sensitive"> Match letter case exactly</label>
+        <label class="inline-check"><input type="checkbox" name="enabled" checked> On for new audits</label>
+        <p id="custom-error" class="notice" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="secondary" id="custom-cancel">Clear form</button>
+          <button type="button" class="secondary" id="custom-test">Test pattern</button>
+          <button type="submit" id="custom-save">Save pattern</button>
+        </div>
+        <section id="custom-test-result" class="rule-test" role="status" aria-live="polite" hidden></section>
+      </form>
+    </details>
+    <p id="custom-list-error" class="notice" role="alert"></p>
+        </section>
+        <section class="settings-section" id="settings-detection" data-section="detection" hidden>
+    <h2 id="tool-title">Detection sensitivity</h2>
+    <p>Changes apply to new audits. Higher thresholds keep findings that meet a stricter confidence or entropy cutoff.</p>
+    <form id="tool-form">
+      <fieldset>
+        <legend>Auditor built-in rules</legend>
+        <label><span class="label-text">Minimum finding confidence <button type="button" class="info" data-info="builtin-confidence"><span aria-hidden="true">i</span></button></span>
+          <select name="builtin_confidence">
+            <option value="low">All confidence levels</option>
+            <option value="medium">Medium and high</option>
+            <option value="high">High only</option>
+          </select>
+        </label>
+      </fieldset>
+      <fieldset>
+        <legend>Gitleaks</legend>
+        <label><input type="checkbox" name="gitleaks_enabled"> Enable Gitleaks</label>
+        <label><input type="checkbox" name="gitleaks_generic"> Include generic API-key matches <button type="button" class="info" data-info="gitleaks-generic"><span aria-hidden="true">i</span></button></label>
+      </fieldset>
+      <fieldset>
+        <legend>Detect-secrets</legend>
+        <label><input type="checkbox" name="detect_secrets_enabled"> Enable detect-secrets</label>
+        <label><input type="checkbox" name="detect_secrets_keyword"> Include keyword-based matches <button type="button" class="info" data-info="ds-keyword"><span aria-hidden="true">i</span></button></label>
+        <label><span class="label-text">Minimum Base64 entropy <button type="button" class="info" data-info="entropy"><span aria-hidden="true">i</span></button></span><input type="number" name="detect_secrets_entropy" min="3" max="6" step="any" required></label>
+      </fieldset>
+      <fieldset>
+        <legend>Microsoft Presidio</legend>
+        <label><input type="checkbox" name="presidio_enabled"> Enable Presidio</label>
+        <label><input type="checkbox" name="presidio_names"> Recognize person names</label>
+        <label><span class="label-text">Minimum confidence score <button type="button" class="info" data-info="presidio-score"><span aria-hidden="true">i</span></button></span><input type="number" name="presidio_score" min="0" max="1" step="any" required></label>
+      </fieldset>
+      <fieldset>
+        <legend>Organization addresses and hosts</legend>
+        <label><span class="label-text">Role mailbox names (comma separated) <button type="button" class="info" data-info="role-addresses"><span aria-hidden="true">i</span></button></span><input name="role_addresses" data-list="true" placeholder="helpdesk, it-support"></label>
+        <label><span class="label-text">Organization or service email domains (comma separated) <button type="button" class="info" data-info="allowed-domains"><span aria-hidden="true">i</span></button></span><input name="allowed_domains" data-list="true" placeholder="notifications.example.org"></label>
+        <label><span class="label-text">Internal DNS domains (comma separated) <button type="button" class="info" data-info="internal-domains"><span aria-hidden="true">i</span></button></span><input name="internal_domains" data-list="true" placeholder="corp.local"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Local OSV reference data</legend>
+        <label><input type="checkbox" name="osv_enabled"> Check pinned dependencies</label>
+        <label><input type="checkbox" name="osv_fixes_only"> Include only affected ranges with a known fix <button type="button" class="info" data-info="osv-fixes"><span aria-hidden="true">i</span></button></label>
+      </fieldset>
+      <p id="tool-error" class="notice" role="alert"></p>
+      <div class="actions">
+        <button class="secondary" id="close-tool-settings" type="button">Discard changes</button>
+        <button id="save-tool-settings" type="submit">Save sensitivity</button>
+      </div>
+    </form>
+        </section>
+        <section class="settings-section" id="settings-lock" data-section="lock" hidden>
+    <h2 id="lock-title">Screen lock</h2>
+    <p>The dashboard hides its contents after a period without keyboard, mouse or touch input, and when you press <strong>Lock</strong>.</p>
+    <h3>Idle lock</h3>
+    <p>The dashboard hides its contents after this many minutes without keyboard, mouse or touch input.</p>
+    <form id="lock-form">
+      <label>Lock after (minutes) <input type="number" name="idle_minutes" min="1" max="240" step="1" required></label>
+      <p id="lock-error" class="notice" role="alert"></p>
+      <div class="actions"><button type="button" class="secondary" id="lock-cancel">Discard changes</button><button type="submit">Save</button></div>
+    </form>
+    <h3>Unlock password (optional)</h3>
+    <p id="password-state">Unlock needs no password.</p>
+    <form id="password-form" class="password-form">
+      <label id="current-password-row" hidden>Current password <input type="password" name="current_password" autocomplete="current-password" maxlength="256"></label>
+      <label>New password <input type="password" name="new_password" autocomplete="new-password" minlength="8" maxlength="256" placeholder="At least 8 characters"></label>
+      <label>Repeat new password <input type="password" name="repeat_password" autocomplete="new-password" maxlength="256"></label>
+      <p class="filter-help">With a password, Unlock asks for it and other open dashboards are signed out. Leave it unset to keep the one-button unlock. If you forget it, run <code>.venv/bin/auditor clear-password</code> in the Auditor folder on this computer.</p>
+      <p id="password-error" class="notice" role="alert"></p>
+      <div class="actions"><button type="button" class="secondary" id="password-remove" hidden>Remove password</button><button type="submit" id="password-save">Set password</button></div>
+    </form>
+        </section>
+        </div>
+      </div>
+      <p id="settings-toast" class="toast" role="status" aria-live="polite" hidden></p>
+    </main>
+  </div>
+  <dialog id="reset-dialog" aria-labelledby="reset-title">
+    <h2 id="reset-title">Delete all</h2>
+    <p>This permanently empties <code>Auditor/Target</code> and removes every audit record, Word report and temporary audit file. Settings, false-positive rules and custom patterns stay. Download any report you want to keep first.</p>
+    <form id="reset-form">
+      <label for="reset-confirmation">Type DELETE to confirm</label>
+      <input id="reset-confirmation" required pattern="DELETE" autocomplete="off">
+      <p id="reset-error" class="notice" role="alert"></p>
+      <div class="actions">
+        <button id="dismiss-reset" type="button" class="secondary">Keep files</button>
+        <button class="danger-button" type="submit">Delete all</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="rule-help-dialog" class="help-dialog" aria-labelledby="rule-help-title">
+    <h2 id="rule-help-title">How false-positive rules work</h2>
+    <p>A false-positive rule tells Auditor that some findings are not real problems, such as test data, examples in documentation or fake values in fixtures. New audits mark matching findings as <strong>Placeholder</strong> or <strong>Not sensitive</strong> and hide them from the default view and the report's main sections. They are still counted, and <strong>Hidden as placeholder</strong> shows them. Audits that already ran are not changed; run <strong>New audit</strong> to apply a new rule.</p>
+    <h3>When a finding matches</h3>
+    <p>A finding is hidden only when it matches <strong>every</strong> field you fill in:</p>
+    <ul>
+      <li><strong>Applies to</strong>: the finding type, such as Social Security numbers or Credential in configuration or code, or one of your custom patterns. <em>Every rule</em> covers all types, so it must be narrowed by a path or values. Vendor-format API keys and private keys can never be hidden: revoke and replace them instead.</li>
+      <li><strong>Files</strong>: a pattern on the file's path inside Target, using forward slashes. <code>*</code> matches any characters, including <code>/</code>, so <code>tests/*</code> covers everything under the tests folder at any depth. <code>?</code> matches one character, and <code>[abc]</code> matches one of the listed characters. Letter case matters. Leave it empty (or <code>*</code>) for every file. Do not start with <code>/</code> or <code>Target/</code>.</li>
+      <li><strong>Only these values</strong> (optional): one value per line. The finding must contain one of them. A value must equal the whole detected value; letter case and spaces at either end are ignored. Auditor stores only keyed hashes of the values, never the values themselves. Some finding types, such as Debug mode enabled or Vulnerable dependency, describe a file or a setting and have no values, so leave this empty for them.</li>
+      <li><strong>Only this table column</strong> (optional): for findings in spreadsheets, CSV files and databases, the column name, such as <code>ssn</code>. Letter case is ignored.</li>
+      <li><strong>Mark as</strong>: <em>Placeholder</em> for fake or example values, <em>Not sensitive</em> for real values that are not a problem, such as a public support address.</li>
+      <li><strong>Reason</strong>: a short explanation. It appears on every finding the rule hides, so reviewers can see why.</li>
+    </ul>
+    <h3>Examples</h3>
+    <ul>
+      <li>Hide fake SSNs in one test export: Applies to <em>Social Security numbers</em>, Files <code>exports/test_*.csv</code>, Column <code>ssn</code>.</li>
+      <li>Hide one documented placeholder password everywhere: Applies to <em>Credential in configuration or code</em>, Files empty, Values <code>changeme</code>.</li>
+      <li>Hide everything in generated fixtures: Applies to <em>Every rule</em>, Files <code>*/fixtures/*</code>.</li>
+    </ul>
+    <h3>Test rule</h3>
+    <p><strong>Test rule</strong> checks a rule before you save it. It explains any field that is wrong, then scans a sample of up to 200 Target files that match <strong>Files</strong> with an offline, read-only worker, and applies the rule exactly as an audit would. When you list values, files whose text contains them are scanned first. It saves nothing. If Target is empty, only the fields are checked.</p>
+    <p>The result shows how many findings the rule would hide and, for each sampled finding, the <strong>detected values exactly as found</strong>, so you can see the precise value a rule must equal. Values that one of your listed values matches are highlighted. Click any detected value to add it to <strong>Only these values</strong>, then test again. When a listed value hides nothing, the result says why for that value: it is only part of a longer detected value, it was detected as a different finding type, it does not appear in the files at all, or it appears but Auditor did not report it as a finding.</p>
+    <p>A rule with values hides a whole finding when any one of its values matches, including the file's other values of that type; the test warns when that happens. Actual values appear only in the test result on this screen and are not stored.</p>
+    <h3>Managing rules</h3>
+    <p>Each rule has an on/off switch and a <strong>Delete</strong> button. A rule that is off is kept but not applied. <strong>Mark as false positive</strong> on a finding also creates a rule, limited to that file and its values. The built-in placeholder checks above are Auditor's own test and example detection; turning one off shows more findings. New audit and Delete all keep your rules.</p>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
+  <dialog id="pattern-help-dialog" class="help-dialog" aria-labelledby="pattern-help-title">
+    <h2 id="pattern-help-title">How custom patterns work</h2>
+    <p>A custom pattern finds values specific to your organization that the built-in checks do not know, such as the names of particular people, your medical record number layout or an internal account format. New audits run every pattern that is <strong>On for new audits</strong> on every file: source code, HTML, configuration, logs, documents, spreadsheets, archives and database cells. Each file with matches becomes one finding named after the pattern. Audits that already ran are not changed; run <strong>New audit</strong> to apply a new or changed pattern.</p>
+    <h3>How text is read</h3>
+    <ul>
+      <li>Files are read <strong>one line at a time</strong> (table and database cells one cell at a time). A match never spans two lines.</li>
+      <li>Letter case is ignored unless you tick <strong>Match letter case exactly</strong>.</li>
+      <li><strong>Exact values</strong> and <strong>Format</strong> matches must stand alone: they do not match inside a longer word or number. MRN-####### finds MRN-0012345 but not XMRN-0012345 or MRN-00123456. A <strong>Regular expression</strong> gets no such edges unless you add <code>\b</code>.</li>
+      <li>The whole match is the value Auditor reports, masks in reports and lets you see through <strong>Check original example</strong> on a finding.</li>
+    </ul>
+    <h3>The three types</h3>
+    <dl class="help-terms">
+      <dt>Exact values</dt>
+      <dd>A list of literal values, one per line, such as full names. Each value needs at least 2 characters (at most 200; up to 500 values per pattern). Spaces inside a value match any run of spaces or tabs, so “Jane Q Example” also finds “Jane&nbsp;&nbsp;Q Example”. Characters such as # * . are matched as typed. Single short words match wherever they stand alone, so prefer full names to first names.</dd>
+      <dt>Format</dt>
+      <dd>A mask for identifiers with a fixed shape:
+        <table class="help-table">
+          <tr><th>Write</th><th>Matches</th></tr>
+          <tr><td><code>#</code></td><td>one digit 0–9</td></tr>
+          <tr><td><code>@</code></td><td>one letter A–Z (either case unless case must match)</td></tr>
+          <tr><td><code>*</code></td><td>one letter or digit</td></tr>
+          <tr><td><code>{6}</code> or <code>{6,8}</code></td><td>repeats the previous token exactly 6 times, or 6 to 8 times: <code>#{6,8}</code></td></tr>
+          <tr><td><code>\</code></td><td>makes the next character literal: <code>\#</code> matches a real #</td></tr>
+          <tr><td>a space</td><td>any run of spaces or tabs</td></tr>
+          <tr><td>anything else</td><td>itself, exactly: letters, digits, - . / ( ) and so on</td></tr>
+        </table>
+        Examples: <code>MRN-#######</code> (MRN-, then 7 digits); <code>@@#{6,8}</code> (2 letters, then 6 to 8 digits); <code>(###) ###-####</code> (a phone layout). A common mistake is to write 9, X or N for “any digit”: in a format they match only a real 9, X or N, so write <code>###-##-####</code>, not <code>999-99-9999</code>. A format of digits alone, such as <code>#{9}</code>, matches every standalone 9-digit number, such as account, order and tracking numbers; add the prefix or separators your identifier always has.</dd>
+      <dt>Regular expression (advanced)</dt>
+      <dd>An <a href="https://github.com/google/re2/wiki/Syntax" target="_blank" rel="noopener noreferrer">RE2 regular expression</a>, for shapes a format cannot describe. RE2 always runs in linear time, so a pattern cannot stall an audit, but it has no look-ahead or look-behind (<code>(?=…)</code>, <code>(?&lt;!…)</code>) and no back-references (<code>\1</code>). Add <code>\b</code> at each end so it does not match inside longer words. <code>^</code> and <code>$</code> mean the start and end of a line. Avoid a leading or trailing <code>.*</code>, which makes the rest of the line part of the value. Example: <code>\bPT[0-9]{8}\b</code>. A pattern that can match empty or one-character text is refused.</dd>
+    </dl>
+    <h3>The other fields</h3>
+    <ul>
+      <li><strong>Name</strong> labels the findings, for example “Custom pattern: Clinic MRN”, and lets false-positive rules target this pattern.</li>
+      <li><strong>Category</strong> (PHI, PII, Secrets or Security), <strong>Severity</strong> and <strong>Verdict</strong> (Real, or Needs review to let the review step decide) set how matches are reported.</li>
+      <li><strong>On for new audits</strong> lets you keep a pattern without running it.</li>
+    </ul>
+    <h3>Test pattern</h3>
+    <p><strong>Test pattern</strong> tries the form as it is, without saving it:</p>
+    <ol>
+      <li>It explains anything wrong in each field, common mistakes that are valid but would match nothing, and whether the pattern also matches ordinary text such as dates, years, version numbers or ZIP codes.</li>
+      <li>It searches the text of the files in Target, line by line as audits do, for up to about 15 seconds, and shows how many files and matches it found, the distinct matched values, and up to 40 matches with their file, line number and the line itself, the match highlighted.</li>
+      <li>It scans up to 200 files with the real audit engine, files with matches first and then documents and archives that the text search cannot read, and lists what an audit would report there, including values a built-in check already reports and findings your false-positive rules would hide.</li>
+    </ol>
+    <p>When nothing matches it says why it could be, such as letter case, separators or spelling. The matched values and lines appear only in the test result on this screen and are not stored. If Target is empty, only the fields are checked.</p>
+    <h3>Privacy and limits</h3>
+    <p>Patterns, including exact names, stay in Auditor's owner-only <code>state</code> folder and never travel on a command line, so they cannot reach system logs. Reports show matches masked. Auditor keeps at most 100 patterns and 2,000 exact values in all.</p>
+    <h3>Hiding matches you do not want</h3>
+    <p>To hide matches in test data or documentation, add a false-positive rule (Settings → False-positive rules) that applies to <strong>Custom pattern: <em>name</em></strong>, with a path and, if needed, the exact values.</p>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
+  <div id="info-popover" class="info-popover" role="dialog" aria-modal="false" aria-labelledby="info-popover-title" hidden>
+    <div class="info-popover-head"><strong id="info-popover-title"></strong><button type="button" class="info-close" id="info-close" aria-label="Close explanation">×</button></div>
+    <div id="info-popover-body"></div>
+  </div>
+  <dialog id="confirm">
+    <h2>Confirm audit scope</h2>
+    <p><code>Auditor/Target</code></p>
+    <p id="preview-count"></p>
+    <p id="preview-warning" class="notice"></p>
+    <p id="preview-model"></p>
+    <p>A new audit removes previous audit records, Word reports and temporary audit files, then scans the files currently in Target. Settings, false-positive rules and custom patterns stay.</p>
+    <div class="actions"><button class="secondary" id="dismiss">Back</button><button id="start">Start scan</button></div>
+  </dialog>
+</body>
+</html>
