@@ -183,9 +183,15 @@ the machine.
 - **HTTPS only.** The dashboard refuses to work over plain HTTP. Opened over HTTP, it shows a link to the HTTPS
   address.
 
+You will see the audit page:
+
+![The audit page](screenshots/audit.png)
+
 Settings is a page with a section list (Models, Model qualification, False-positive rules, Custom patterns,
 Detection sensitivity, Screen lock); About explains how Auditor works. The moon button next to **Lock** switches to
 dark mode. The small **i** buttons explain labels whose meaning is not obvious.
+
+![Settings](screenshots/settings-models.png)
 
 ## 8. Secure access
 

@@ -9,6 +9,12 @@ Everything runs on your own Linux machine. Files are read by offline, read-only,
 to the internet. Optionally, local AI models that you run yourself judge uncertain findings. Results appear in an
 HTTPS dashboard and a Word report.
 
+[![Watch the 5-minute Auditor walkthrough on YouTube](docs/screenshots/video-poster.png)](https://youtu.be/imNJojxCBD8)
+
+*Watch the [5-minute walkthrough on YouTube](https://youtu.be/imNJojxCBD8) covering offline sandboxing, format coverage, the HTTPS dashboard, placeholder filtering, custom rules, qualified local AI review, and the Word report.*
+
+![The audit page](docs/screenshots/audit.png)
+
 ## Features
 
 - **Broad coverage**: source code, configuration, logs, notebooks, HTML, Office documents, PDFs (scanned ones with
@@ -86,7 +92,7 @@ scripts/           installer, evaluation, qualification and browser checks
 systemd/           templates for the dashboard's user units
 tests/             tests and synthetic fixtures (no real data)
 tools/deepdb/      container definition for reading Access files
-docs/              setup guide and explanation of how Auditor works
+docs/              setup guide, explanations and screenshots
 ```
 
 Created at installation and never committed: `Target/`, `Output/`, `state/`, `.private/`, `work/`, `.venv/`,
