@@ -23,7 +23,7 @@ import os
 from datetime import datetime, timezone
 from .config import BASE, TARGET, Paths, installation_paths, read_json, write_json
 from .detect import CATEGORIES, SEVERITIES
-from .evidence_source import display_paths, needs_path_lookup, query_source
+from .evidence_source import RestoreUnavailable, display_paths, needs_path_lookup, query_source
 from .findings import HIDDEN, LABELS, VISIBLE, category_totals, comparison, groups, severity as finding_severity, verdict as finding_verdict, verdict_counts
 from .isolation import clear_input, discover_local_models, launch_coordinator, worker_process
 from .spotcheck import PATTERN_TEST_FILE, RULE_TEST_VALUES
@@ -442,7 +442,7 @@ def create_app(paths: Paths | None = None, root: LocalPath = TARGET, *, fixture_
 
     @routes.post("/api/audits/{job_id}/findings/{finding_id}/original", summary="Inspect original finding evidence",
                  operation_id="spotcheck_finding",
-                 description="Re-verifies the finding with a bounded offline read of the saved source. Returns original matches and excerpts, a representative value or row for healthcare-format findings, or a file property when the finding concerns file metadata. Requires HTTPS, an operator session and CSRF token. Returns 409 if the source cannot be opened. Responses are never cached or persisted.",
+                 description="Rechecks original values, excerpts or file properties offline without changing the audit. Database findings require a temporary restore in an isolated container and return up to three verified values per evidence ID. Safe to retry over HTTPS with an operator session and CSRF token. Responses are never cached or persisted. Returns 409 for an unavailable source, 429 for busy workers and 503 for restore failures or timeouts.",
                  dependencies=[Depends(mutation)], responses=error_docs(401, 403, 404, 409, 422, 429, 503))
     def spotcheck_finding(job_id: JobID, finding_id: FindingID) -> EvidenceDetail:
         job = get_job(job_id)
@@ -463,6 +463,8 @@ def create_app(paths: Paths | None = None, root: LocalPath = TARGET, *, fixture_
             items = query_source("spotcheck", job, root, get_paths(), evidence, 42)
             found = {item["evidence_id"] for item in items}
             return EvidenceDetail(items=items, missing=sum(1 for identity in finding["evidence_ids"] if identity not in found))
+        except RestoreUnavailable as error:
+            raise HTTPException(503, str(error)) from None
         except ValueError:
             raise HTTPException(409, "The saved source is missing or could no longer be opened. Restore the audited files to verify this example.") from None
         except (OSError, KeyError, subprocess.TimeoutExpired):

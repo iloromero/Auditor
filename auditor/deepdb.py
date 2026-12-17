@@ -216,6 +216,30 @@ def restore(engine: str, copy: Path, name: str, seconds: int):
     return list(split_tables(output, marker)), ""
 
 
+def verified_samples(obs, requested: dict) -> list[dict]:
+    """Only release values whose keyed fingerprints were recorded in the original audit."""
+    from .detect import opaque
+    from .spotcheck import ORDER
+
+    items = []
+    for identity, refs in requested.items():
+        if identity not in obs.groups:
+            continue
+        group = obs.groups[identity]
+        samples = sorted(obs.raw[identity]["values"], key=lambda sample: ORDER.get(sample[1], 4))
+        matched = 0
+        for value, verdict, _ in samples:
+            if opaque(obs.key, "value", value.casefold()) not in refs:
+                continue
+            items.append({"evidence_id": identity, "path": obs.name, "member": None,
+                          "line": None, "column": group["column"], "value": value, "excerpt": None,
+                          "detail": f"Verified in the restored database ({verdict.replace('_', ' ')})."})
+            matched += 1
+            if matched == 3:
+                break
+    return items
+
+
 def unit_main() -> int:
     from .detect import Observations, opaque
     from .inventory import inventory, open_root, read_entry
@@ -235,7 +259,7 @@ def unit_main() -> int:
                 return 77
         except OSError:
             continue
-    wanted = {item["file_id"]: item["engine"] for item in json.loads(args.candidates)}
+    wanted = {item["file_id"]: item for item in json.loads(args.candidates)}
     paths = Paths(config=args.config)
     key = paths.evidence_key(create=False)
     limits = paths.limits()
@@ -247,9 +271,10 @@ def unit_main() -> int:
         entries, _ = inventory(root, limits.max_files)
         for name, entry in entries.items():
             file_id = opaque(key, "file", name)
-            engine = wanted.get(file_id)
-            if not engine:
+            candidate = wanted.get(file_id)
+            if not candidate:
                 continue
+            engine = candidate["engine"]
             result = {"file_id": file_id, "engine": engine, "status": "failed", "reason": "", "findings": [],
                       "contexts": {}, "tables": 0, "rows": 0}
             directory = scratch / ("db-" + secrets.token_hex(6))
@@ -265,7 +290,7 @@ def unit_main() -> int:
                 copy.chmod(0o444)
                 del data
                 tables, reason = restore(engine, copy, "auditor-db-" + secrets.token_hex(6),
-                                         max(60, int(deadline - time.monotonic())))
+                                         max(1, int(deadline - time.monotonic())))
                 if tables is None:
                     result["reason"] = reason
                 else:
@@ -274,8 +299,11 @@ def unit_main() -> int:
                         obs.table(table, headers, iter(rows), total=total)
                         result["tables"] += 1
                         result["rows"] += len(rows)
-                    result["findings"] = obs.findings
-                    result["contexts"] = obs.contexts()
+                    if "evidence" in candidate:
+                        result["items"] = verified_samples(obs, candidate["evidence"])
+                    else:
+                        result["findings"] = obs.findings
+                        result["contexts"] = obs.contexts()
                     result["status"] = "restored"
             except (OSError, ValueError, TimeoutError, subprocess.TimeoutExpired) as error:
                 if isinstance(error, FileNotFoundError) and not Path(DOCKER).exists():

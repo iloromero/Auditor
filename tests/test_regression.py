@@ -137,3 +137,33 @@ def test_deep_mode_restores_postgres_dump_and_reads_access_file():
         assert pg["deep"] == "PostgreSQL restore"
         access = next(item for item in job["findings"] if item["path"] == "office/patients.mdb" and item["rule"] == "ssn")
         assert access["verdict"] == "real" and access["counts"]["rows"] == 300 and access["deep"] == "Access via mdbtools"
+
+        from fastapi.testclient import TestClient
+        from auditor.web import create_app
+        from test_web import unlock
+
+        work = Path(temporary.name)
+        paths = Paths(work / "state", work / "Output", work / "config", work / "reference")
+        with TestClient(create_app(paths, work / "inputs"), base_url="https://testserver") as client:
+            headers = unlock(client)
+            for finding in (pg, access):
+                url = f"/api/audits/{job['id']}/findings/{finding['id']}/original"
+                response = client.post(url, headers=headers)
+                assert response.status_code == 200
+                assert response.headers["cache-control"] == "no-store"
+                assert response.json()["missing"] == 0
+                samples = response.json()["items"]
+                assert 1 <= len(samples) <= 3
+                for sample in samples:
+                    assert sample["column"] == finding["column"]
+                    assert sample["value"][-4:] in str(finding["examples"])
+                    assert sample["value"] not in paths.job(job["id"]).read_text()
+                    assert sample["excerpt"] is None
+            # A matching table and column alone must never authorize a new value.
+            from auditor.config import write_json
+            access["value_refs"] = ["0" * 24]
+            write_json(paths.job(job["id"]), job)
+            assert client.post(url, headers=headers).json() == {"items": [], "missing": 1}
+            write_json(paths.config / "limits.json", {"deep_database": False})
+            assert client.post(url, headers=headers).status_code == 503
+            assert not any((paths.state / "scratch").iterdir())
