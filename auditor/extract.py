@@ -179,6 +179,43 @@ def pdf_text(data: bytes, limits: Limits) -> list[bytes]:
     return pages
 
 
+def scan_pages(data: bytes) -> set[int] | None:
+    """Find scan-sized images even when a PDF page has a text layer."""
+    if not shutil.which("pdfimages"):
+        return None
+    try:
+        code, listing = external("pdfimages", ["-list", "{input}"], data, 12, 1024**2)
+    except (Bounded, OSError, subprocess.TimeoutExpired):
+        return None
+    if code:
+        return None
+    pages = set()
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) >= 5 and fields[2] == b"image":
+            try:
+                if int(fields[3]) * int(fields[4]) >= 100_000:
+                    pages.add(int(fields[0]))
+            except ValueError:
+                return None
+    return pages
+
+
+def scanned_pdf_page(location: str, data: bytes, page: int, limits: Limits) -> Content:
+    for program in ("pdftoppm", "tesseract"):
+        if not shutil.which(program):
+            return Content(location, "PDF", reason=f"Scanned page needs {program}", skipped=True)
+    try:
+        code, raster = external("pdftoppm", ["-f", str(page), "-l", str(page), "-singlefile",
+                                            "-scale-to", "2400", "-gray", "-png", "{input}"],
+                                data, 12, limits.file_bytes)
+    except (Bounded, OSError, subprocess.TimeoutExpired):
+        code = 1
+    if code or not raster:
+        return Content(location, "PDF", reason="PDF page rasterization failed", skipped=True)
+    return ocr(location, raster, limits)
+
+
 def pdf_parts(member: str, data: bytes, limits: Limits):
     try:
         pages = pdf_text(data, limits)
@@ -187,31 +224,52 @@ def pdf_parts(member: str, data: bytes, limits: Limits):
         return
     if not pages:
         yield Content(member, "PDF", reason="PDF contained no extractable pages", skipped=True)
+        return
+    images = scan_pages(data) if any(raw.strip() for raw in pages) else set()
     for page, raw in enumerate(pages, 1):
         location = f"{member + ' / ' if member else ''}Page {page}"
         if raw.strip():
-            yield Content(location, "PDF", raw.decode("utf-8", "replace"))
-            continue
-        if not shutil.which("tesseract") or not shutil.which("pdftoppm"):
-            yield Content(location, "PDF", reason="Scanned page not inspected (no OCR)", skipped=True)
-            continue
-        code, raster = external("pdftoppm", ["-f", str(page), "-l", str(page), "-singlefile",
-                                            "-scale-to", "1600", "-png", "{input}"], data, 12, limits.file_bytes)
-        if code or not raster:
-            yield Content(location, "PDF", reason="PDF page rasterization failed", skipped=True)
+            text = raw.decode("utf-8", "replace")
+            yield Content(location, "PDF", text)
+            if images is None or page not in images:
+                continue
+            # Avoid repeating digital lines when OCR also reads a page header or footer.
+            part = scanned_pdf_page(location, data, page, limits)
+            original = {" ".join(line.split()) for line in text.splitlines()}
+            part.text = "\n".join(line for line in part.text.splitlines() if " ".join(line.split()) not in original)
+            yield part
         else:
-            yield ocr(location, raster, limits)
-    yield Content(member, "PDF", reason="Image regions on pages with a text layer and PDF attachments were not inspected")
+            yield scanned_pdf_page(location, data, page, limits)
+    reason = "PDF attachments and small image regions on text pages were not inspected"
+    if images is None:
+        reason = "PDF attachments and images on text pages not inspected (pdfimages missing or failed)"
+    yield Content(member, "PDF", reason=reason)
 
 
 def ocr(member: str, data: bytes, limits: Limits) -> Content:
     if not shutil.which("tesseract"):
-        return Content(member, "Image OCR", reason="not inspected (no OCR)", skipped=True)
-    code, output = external("tesseract", ["stdin", "stdout", "-l", "eng"], data, 20, limits.file_bytes)
+        return Content(member, "Image OCR", reason="OCR needs Tesseract and English language data", skipped=True)
+    try:
+        code, output = external("tesseract", ["stdin", "stdout", "-l", "eng"], data, 20, limits.file_bytes)
+    except (Bounded, OSError, subprocess.TimeoutExpired):
+        return Content(member, "Image OCR", reason="OCR failed or exceeded a limit", skipped=True)
     if code:
-        return Content(member, "Image OCR", reason="OCR parser failed", skipped=True)
+        return Content(member, "Image OCR", reason="OCR failed. Check image and Tesseract English data", skipped=True)
+    if not output.strip():
+        return Content(member, "Image OCR", reason="OCR found no readable text", skipped=True)
     return Content(member, "Image OCR", output.decode("utf-8", "replace"),
-                   reason="OCR examined image text. Image metadata and other frames were not inspected")
+                   reason="OCR is approximate and does not inspect image metadata")
+
+
+def image_parts(member: str, data: bytes, limits: Limits):
+    part = ocr(member, data, limits)
+    if "\f" not in part.text:
+        yield part
+        return
+    for page, text in enumerate(part.text.split("\f"), 1):
+        location = f"{member + ' / ' if member else ''}Page {page}"
+        yield Content(location, part.kind, text, skipped=not text.strip(),
+                      reason=part.reason if text.strip() else "OCR found no readable text")
 
 
 ROW_LIMIT = 1_000_000
@@ -661,7 +719,9 @@ def archive_parts(data: bytes, suffix: str, member: str, budget: Budget, depth: 
                         continue
                     if info.flag_bits & 1:
                         raise Bounded("encrypted, not inspected")
-                    if office and not name.endswith((".xml", ".rels")):
+                    media = office and name.startswith(("word/media/", "xl/media/", "ppt/media/")) and (
+                        PurePosixPath(name.lower()).suffix in IMAGES)
+                    if office and not media and not name.endswith((".xml", ".rels")):
                         yield Content(location, "Office", reason="Office binary, image or embedded attachment not inspected",
                                       skipped=True)
                         continue
@@ -676,7 +736,9 @@ def archive_parts(data: bytes, suffix: str, member: str, budget: Budget, depth: 
                     reason = str(error) if isinstance(error, Bounded) else "ZIP member could not be read"
                     yield Content(f"{member} / Entry {budget.entries}".strip(" /"), "Archive", reason=reason, skipped=True)
                     continue
-                if spreadsheet and re.fullmatch(r"xl/worksheets/sheet[0-9]+\.xml", name):
+                if media:
+                    yield from image_parts(location, body, budget.limits)
+                elif spreadsheet and re.fullmatch(r"xl/worksheets/sheet[0-9]+\.xml", name):
                     try:
                         yield worksheet(body, location, shared_strings, dates, epoch)
                     except (Bounded, ValueError, ElementTree.ParseError):
@@ -817,7 +879,7 @@ def parse(data: bytes, name: str, member: str, budget: Budget, depth: int = 0, *
         elif suffix in DATABASE_BINARY:
             yield database_strings(member, data, limits)
         elif suffix in IMAGES or data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF89a")):
-            yield ocr(member, data, limits)
+            yield from image_parts(member, data, limits)
         elif (suffix in {".dcm", ".dicom"} or data[128:132] == b"DICM"):
             import pydicom
 

@@ -36,6 +36,8 @@ HTTPS dashboard and a Word report.
 
 ## Quick start
 
+For scanned PDFs and images, install [Poppler, Tesseract and English OCR data](docs/SETUP.md#13-optional-ocr-and-more-archive-formats). After installation run `scripts/check_dependencies.sh --require-ocr`. For upgrades and host migrations, follow [the backup and update steps](docs/SETUP.md#15-update-back-up-or-uninstall).
+
 On Linux with systemd and Python 3.12:
 
 ```bash

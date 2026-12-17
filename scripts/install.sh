@@ -52,9 +52,29 @@ if [ ! -x .venv/bin/python ]; then
   "$PY" -m venv .venv
 fi
 if [ -d vendor/wheels ]; then
-  .venv/bin/pip install --quiet --no-index --find-links vendor/wheels -r requirements.lock
+  # --no-index alone still follows the model URL in the lock file. Preserve its hash on the local wheel.
+  .venv/bin/python - <<'PYTHON'
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+wheels = Path("vendor/wheels")
+lock = Path("requirements.lock").read_text()
+def local_wheel(match):
+    url = urlsplit(match[0])
+    wheel = wheels / Path(url.path).name
+    if not wheel.is_file():
+        sys.exit(f"Missing offline wheel: {wheel}")
+    return wheel.resolve().as_uri() + "#" + url.fragment
+
+lock = re.sub(r"https://[^\s]+", local_wheel, lock)
+subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-index", "--find-links",
+                str(wheels), "-r", "/dev/stdin"], input=lock.encode(), check=True)
+PYTHON
 else
-  .venv/bin/pip install --quiet -r requirements.lock
+  .venv/bin/python -m pip install --quiet -r requirements.lock
 fi
 cat > .venv/bin/auditor <<'WRAPPER'
 #!/bin/sh
@@ -65,7 +85,9 @@ WRAPPER
 chmod 755 .venv/bin/auditor
 
 echo "3/5 Gitleaks $GITLEAKS_VERSION"
-if [ ! -x tools/bin/gitleaks ]; then
+if [ ! -x tools/bin/gitleaks ] && [ -d vendor/wheels ]; then
+  echo "Offline install: provide tools/bin/gitleaks separately (see docs/SETUP.md)." >&2
+elif [ ! -x tools/bin/gitleaks ]; then
   case "$(uname -m)" in
     x86_64) ARCH=x64 ;;
     aarch64|arm64) ARCH=arm64 ;;
@@ -92,6 +114,9 @@ if [ ! -x tools/bin/gitleaks ]; then
     rm -rf "$TMP"
   fi
 fi
+
+echo "Checking document tools (missing optional tools reduce scan coverage)"
+scripts/check_dependencies.sh || echo "Review the missing prerequisites above and see docs/SETUP.md." >&2
 
 echo "4/5 Local keys and reference data"
 .venv/bin/python -c "from auditor.config import installation_paths as p; x = p(); x.prepare(); x.evidence_key()"

@@ -4,7 +4,7 @@ Pinned 2026-12-04; `scripts/install.sh` installs them into `.venv` (Python 3.12)
 
 ```bash
 conda create -y -p ./.venv python=3.12 pip      # or any Python 3.12
-./.venv/bin/pip install --no-index --find-links vendor/wheels -r requirements.lock
+scripts/install.sh --no-units   # uses local wheels and the pinned model hash
 ```
 
 | Component | Version | License | Use |
