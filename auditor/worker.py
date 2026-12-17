@@ -491,20 +491,17 @@ def inspect_chunk(entries: list[Entry]) -> list[dict]:
 def queue_chunks(entries: list[Entry]) -> deque:
     work = deque()
     small = []
-    folder = None
     for entry in sorted(entries, key=lambda item: (item.size > 128 * 1024, item.name)):
-        parent = entry.name.rpartition("/")[0]
         compound = PurePosixPath(entry.name.lower()).suffix in {
             ".zip", ".tar", ".gz", ".tgz", ".rar", ".7z", ".pdf", ".docx", ".xlsx", ".pptx", ".pack",
         }
-        if small and (parent != folder or len(small) >= 12 or compound or entry.size > 128 * 1024):
+        if small and (len(small) >= 12 or compound or entry.size > 128 * 1024):
             work.append((small, 0))
             small = []
         if compound or entry.size > 128 * 1024:
             work.append(([entry], 0))
         else:
             small.append(entry)
-            folder = parent
     if small:
         work.append((small, 0))
     return work
@@ -539,8 +536,10 @@ def process(entries: list[Entry], root: int, limits: Limits, key: bytes, referen
             while work and len(pending) < worker_count * 2:
                 items, retries = work.popleft()
                 pending.append((pool.apply_async(inspect_chunk, (items,)), items, retries, time.monotonic()))
+            completed = False
             for result, items, retries, submitted in list(pending):
                 if result.ready():
+                    completed = True
                     pending.remove((result, items, retries, submitted))
                     try:
                         rows = result.get()
@@ -557,7 +556,7 @@ def process(entries: list[Entry], root: int, limits: Limits, key: bytes, referen
                         retry_or_fail(work, abandoned, attempt)
                     pending.clear()
                     break
-            if pending:
+            if pending and not completed:
                 time.sleep(0.015)
     finally:
         if pool is not None:

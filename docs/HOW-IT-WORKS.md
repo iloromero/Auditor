@@ -17,6 +17,17 @@ Contents: [Decisions](#how-auditor-decides-what-to-show) · [Dashboard](#using-t
 - **History.** **New audit** removes the previous audits, Word reports and temporary audit files before it scans, so history holds the current audit. Settings, false-positive rules and custom patterns are kept.
 - **Evaluation.** `.venv/bin/python scripts/evaluate.py` runs a rules-only and a full audit on a test corpus and scores them against a ground truth, saving `work/evaluation-v2.json`. Name the corpus folder inside Target in `.private/test-corpus.txt` (or `AUDITOR_TEST_CORPUS`) and keep its ground truth in `.private/ground-truth.yaml`; both stay out of the repository because they describe your own data. `tests/ground_truth/example.yaml` shows the format on the synthetic fixtures: `scripts/evaluate.py --corpus tests/fixtures/corpus --ground-truth tests/ground_truth/example.yaml`.
 
+### Patient exports and document coverage
+
+Auditor flags a potential PHI link when a plausible hospital or patient account number shares a row with another identifier such as an SSN or date of birth. A diagnosis is optional in that case. The account uses the member or patient identifier check, including its minimum of five digits and its placeholder filters. A generic account heading, an empty value or an identifier on a different row does not establish this link. The category applies to the column finding. Its PHI count includes only matching rows for that column.
+
+- Excel workbooks (XLSX and XLSM) use date styles and the workbook calendar to interpret birth dates stored as numbers.
+- Word documents (DOCX and DOCM) receive both prose and table checks. Auditor treats the first row of each table as its header. For older binary DOC files, it attempts partial recovery of printable text from unencrypted Word streams. It may miss non-English text and include earlier revisions.
+- Text DAT exports with a recognized header and a matching data row support pipe, tab, semicolon and comma delimiters. UTF-16 files need a byte order mark. Other text retains free-text checks. Proprietary binary DAT layouts may remain unreadable.
+- PDF text extraction can use the bundled Python dependencies when Poppler is unavailable or rejects a document. Image-only pages still require both a page renderer and OCR. Check coverage for skipped pages and encrypted documents.
+
+Small files can share a worker batch across directory boundaries. The inventory still counts directories toward the entry limit and skips symbolic links during inspection.
+
 ## Using the dashboard
 
 Open the dashboard's HTTPS address and press **Unlock**. By default there is no password: anyone who can reach the HTTPS address can unlock. **Settings → Screen lock** can set an optional unlock password (8 to 256 characters, stored as an Argon2 hash in `state/unlock-password.json`); Unlock then asks for it, repeated wrong passwords are throttled, and `.venv/bin/auditor clear-password` removes a forgotten one. The dashboard locks its screen after 10 idle minutes (adjustable from 1 to 240) or when you press **Lock**; locking revokes the session and clears findings and original values from the page. The dashboard requires HTTPS; set `AUDITOR_HTTPS_URL` in the service so the lock screen can link to the HTTPS address from plain HTTP. The per-installation evidence key lives in `~/.config/auditor/` (mode 0700, files 0600).
