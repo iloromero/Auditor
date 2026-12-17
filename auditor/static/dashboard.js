@@ -757,7 +757,8 @@ function violationRow(item, auditID, filePath, root) {
       return;
     }
     reveal.disabled = true;
-    const checking = node("p", "Checking the saved audit’s source…");
+    const checking = node("p", item.deep ? "Restoring a temporary database copy to verify the example…" :
+      "Checking the saved audit’s source…");
     original.append(checking);
     const isViewing = () => original.firstChild === checking && issue.isConnected
       && issue.closest("details").open && auditID === selected && csrf;
@@ -783,7 +784,9 @@ function violationRow(item, auditID, filePath, root) {
         original.append(sample);
       }
       if (result.missing || !result.items.length) {
-        original.append(node("p", "An original example could not be matched in the saved audit’s source. The file may have moved or changed."));
+        original.append(node("p", item.deep
+          ? "Unable to verify the saved example. Check that the original database backup is still at the audited path and contains the same values."
+          : "An original example could not be matched in the saved audit’s source. The file may have moved or changed."));
       }
     } catch (error) {
       if (isViewing()) {

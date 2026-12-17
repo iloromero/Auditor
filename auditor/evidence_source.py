@@ -36,17 +36,65 @@ def audit_source(job: dict, dashboard_root: Path, paths: Paths) -> tuple[Path, P
     return root, legacy
 
 
+class RestoreUnavailable(Exception):
+    """A database could not be rechecked within the offline restore limits."""
+
+
+def database_examples(job: dict, root: Path, paths: Paths, evidence: dict, timeout: int) -> list:
+    from .deepdb import candidates
+    from .isolation import deep_process
+    from .jobs import new_id
+
+    limits = paths.limits()
+    if not limits.deep_database:
+        raise RestoreUnavailable("Deep database mode is disabled. Enable it to verify database examples.")
+    wanted = [dict(item, evidence=evidence[item["file_id"]]) for item in candidates(job)
+              if item["file_id"] in evidence]
+    if len(wanted) != len(evidence):
+        raise RestoreUnavailable("The saved audit lacks the database restore details needed for this example.")
+    with deep_process(root, paths, "auditor-evidence-" + new_id(), wanted, min(timeout, limits.deep_database_seconds)) as process:
+        output, _ = process.communicate(timeout=timeout + 45)
+        if process.returncode:
+            raise RestoreUnavailable("The offline database worker could not verify this example.")
+    items = []
+    for line in output.splitlines():
+        result = json.loads(line)
+        if result["status"] != "restored":
+            raise RestoreUnavailable("The database could not be restored. Check the local database tools and source backup.")
+        items.extend(result["items"])
+    return items
+
+
 def query_source(action: str, job: dict, dashboard_root: Path, paths: Paths, evidence: dict, timeout: int):
     from .jobs import new_id
 
     root, legacy = audit_source(job, dashboard_root, paths)
+    samples = []
+    if action == "spotcheck":
+        if not 1 <= sum(map(len, evidence.values())) <= 12:
+            raise ValueError("Invalid evidence request")
+        findings = {item["id"]: item for item in job["findings"]}
+        deep, regular = {}, {}
+        for file_id, ids in evidence.items():
+            for identity in ids:
+                finding = findings.get(identity, {})
+                if finding.get("deep") and finding.get("file_id") == file_id:
+                    deep.setdefault(file_id, {})[identity] = finding.get("value_refs", [])
+                else:
+                    regular.setdefault(file_id, []).append(identity)
+        if deep:
+            samples = database_examples(job, root, paths, deep, timeout)
+        if not regular:
+            return samples
+        evidence = regular
     with worker_process(action, root, paths, "auditor-evidence-" + new_id(), evidence=evidence,
                         fallback_config=legacy, tool_settings=job.get("tool_settings") if action in {"spotcheck", "contexts"} else None,
                         custom_patterns=paths.state / CUSTOM_FILE if action in {"spotcheck", "contexts"} else None) as process:
         output, _ = process.communicate(timeout=timeout)
         if process.returncode:
             raise ValueError("The saved source could not be opened by the offline worker.")
-        return json.loads(output)["items"]
+        items = json.loads(output)["items"]
+        return samples + items if samples else items
 
 
 def verified_paths(root: int, max_files: int, keys: list[bytes], identities: dict) -> dict[str, str]:
