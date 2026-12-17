@@ -133,6 +133,7 @@ COLUMN_TYPES = [
     ("drivers-license", re.compile(r"^(?:drivers?_?licen[cs]e(?:_?(?:number|no))?|dl_?(?:number|no))$")),
     ("passport", re.compile(r"^passport(?:_?(?:number|no))?$")),
 ]
+CARE_ACCOUNT = re.compile(r"(?:hospital|hosp|patient|pat)_?(?:account|acct)(?:_?(?:id|identifier|no|num|number|nbr))?")
 HEALTH_COLUMN = re.compile(r"(?:^|_)(?:diagnos\w*|dx\d*|icd\w*|condition(?:s|_name|_code)?|problem(?:s|_list)?|medication\w*|meds|drug(?:s|_name)?|rx|ndc|prescription\w*|procedure\w*|cpt\w*|hcpcs|loinc|"
                            r"lab_?results?|test_?results?|allerg\w*|encounter\w*|admission\w*|admit_?\w*|discharge\w*|visit_?(?:reason|type|date)|chief_?complaint|clinical_?notes?|treatment\w*|symptoms?|disease\w*|vaccin\w*|immuniz\w*)(?:_|$)")
 IDENTIFIER_COLUMNS = {"ssn", "person-name", "date-of-birth", "mrn", "member-id", "email-address", "phone-number",
@@ -1016,6 +1017,11 @@ def column_type(header: str) -> str | None:
 def health_column(header: str) -> bool:
     normalized = re.sub(r"[^a-z0-9]+", "_", header.strip().casefold()).strip("_")
     return bool(HEALTH_COLUMN.search(normalized))
+
+
+def care_account(header: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]+", "_", header.strip().casefold()).strip("_")
+    return bool(CARE_ACCOUNT.fullmatch(normalized))
 
 
 def judge_column_value(kind: str, value: str, allowlist: dict | None = None) -> Judgment:

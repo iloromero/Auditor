@@ -10,7 +10,7 @@ import re
 from collections import Counter
 
 from . import placeholder as ph
-from .detect import (IDENTIFIER_COLUMNS, SSN_PATTERN, STRONG_IDENTIFIERS, TITLES, column_type, health_column,
+from .detect import (IDENTIFIER_COLUMNS, SSN_PATTERN, STRONG_IDENTIFIERS, TITLES, care_account, column_type, health_column,
                      judge_column_value, mask, opaque)
 from .placeholder import NOT_SENSITIVE, PLACEHOLDER, REAL, REVIEW, Judgment
 
@@ -23,7 +23,7 @@ ATTRIBUTION = re.compile(r"(?i)(?:created|updated|modified|changed|edited|delete
 
 class Column:
     __slots__ = ("index", "header", "kind", "label", "verdicts", "reasons", "seen", "distinct", "refs", "samples",
-                 "examples", "lines", "values", "real_rows", "populated", "cache")
+                 "examples", "lines", "values", "real_rows", "phi_rows", "populated", "cache")
 
     def __init__(self, index: int, header: str, kind: str, label: str):
         self.index, self.header, self.kind, self.label = index, header, kind, label
@@ -37,6 +37,7 @@ class Column:
         self.lines: list[int] = []
         self.values: list[str] = []
         self.real_rows = 0
+        self.phi_rows = 0
         self.populated = 0
         self.cache: dict[str, Judgment] = {}
 
@@ -49,18 +50,16 @@ class TableScan:
         self.qualified = qualified or bool(name)
         self.columns: dict[int, Column] = {}
         self.health = [index for index, header in enumerate(self.headers) if health_column(header)]
+        self.accounts = {i for i, header in enumerate(self.headers) if care_account(header)}
         self.text_columns: set[int] = set()
         for index, header in enumerate(self.headers):
-            kind = column_type(header)
+            kind = "member-id" if index in self.accounts else column_type(header)
             if kind in IDENTIFIER_COLUMNS:
                 self.columns[index] = Column(index, header, kind, self.label(header))
             elif ph.SECRET_WORD.search(header) and ph.secret_key_name(re.sub(r"\W+", "_", header.strip())):
                 self.columns[index] = Column(index, header, "credential-column", self.label(header))
         self.cell_hits: dict[tuple[int, str], Column] = {}
         self.rows = 0
-        self.phi_rows = 0
-        self.identity_rows = 0
-        self.health_rows = 0
 
     def label(self, header: str) -> str:
         header = header.strip() or "unnamed"
@@ -102,7 +101,7 @@ class TableScan:
 
     def row(self, values: list, line: int) -> None:
         self.rows += 1
-        identity = False
+        candidates = set()
         for index, column in self.columns.items():
             if index >= len(values) or values[index] is None:
                 continue
@@ -117,16 +116,8 @@ class TableScan:
             self.note(column, value, judgment, line)
             if judgment.verdict in {REAL, REVIEW}:
                 column.real_rows += judgment.verdict == REAL or column.kind == "person-name"
-                if column.kind not in CONTACT_ONLY:
-                    identity = True
-        health = False
-        for index in self.health:
-            if index < len(values) and values[index] is not None and not PLACEHOLDER_HEALTH.match(str(values[index]).strip()):
-                health = True
-                break
-        self.health_rows += health
-        self.identity_rows += identity
-        self.phi_rows += identity and health
+                if column.kind != "credential-column":
+                    candidates.add(column)
         for index, raw in enumerate(values):
             if index in self.columns or raw is None or isinstance(raw, (int, float, bytes)):
                 continue
@@ -135,12 +126,21 @@ class TableScan:
                 continue
             if "@" in value and len(value) <= 254 and not ATTRIBUTION.search(self.headers[index] if index < len(self.headers) else ""):
                 for match in ph.EMAIL.finditer(value):
-                    self.cell_hit(index, "email-address", match[0], line)
+                    self.cell_hit(candidates, index, "email-address", match[0], line)
             if "-" in value and any(c.isdigit() for c in value):
                 for match in SSN_PATTERN.finditer(value):
-                    self.cell_hit(index, "ssn", match[1], line)
+                    self.cell_hit(candidates, index, "ssn", match[1], line)
 
-    def cell_hit(self, index: int, kind: str, value: str, line: int) -> None:
+        # Count only rows containing this particular identifier and populated care context.
+        identities = {c.index for c in candidates if c.kind not in CONTACT_ONLY and c.kind != "payment-card"}
+        account_pair = not identities.isdisjoint(self.accounts) and not identities.issubset(self.accounts)
+        if identities and (account_pair or any(
+                i < len(values) and values[i] is not None and not PLACEHOLDER_HEALTH.fullmatch(str(values[i]).strip())
+                for i in self.health)):
+            for column in candidates:
+                column.phi_rows += 1
+
+    def cell_hit(self, candidates: set[Column], index: int, kind: str, value: str, line: int) -> None:
         key = (index, kind)
         column = self.cell_hits.get(key)
         if column is None:
@@ -152,6 +152,8 @@ class TableScan:
         else:
             judgment = ph.judge_email(value, self.obs.allowlist)
         self.note(column, value, judgment, line)
+        if judgment.verdict in {REAL, REVIEW}:
+            candidates.add(column)
         if judgment.verdict == REAL:
             column.real_rows += 1
 
@@ -214,8 +216,8 @@ class TableScan:
                 rationale=f"Credential values stored in {column.label}: {column.populated:,} populated rows; {real:,} real-looking; {placeholder:,} placeholders",
                 samples=column.samples, reasons=dict(column.reasons))
             return
-        phi = self.phi_rows > 0 and column.kind not in CONTACT_ONLY | {"payment-card"} or (
-            self.phi_rows > 0 and column.kind in CONTACT_ONLY and names_real)
+        phi = column.phi_rows > 0 and column.kind != "payment-card" and (
+            column.kind not in CONTACT_ONLY or names_real)
         category = "PHI" if phi else "PII"
         contact_only = column.kind in CONTACT_ONLY and not (names_real or strong_real)
         severity = "medium" if contact_only else "high"
@@ -226,14 +228,14 @@ class TableScan:
         rationale = (f"{title} in {column.label}: {column.populated:,} populated rows; {real:,} real-looking; "
                      f"{placeholder:,} placeholders; {column.verdicts['invalid']:,} invalid")
         if phi:
-            rationale += f"; {self.phi_rows:,} rows pair a person identifier with health information"
+            rationale += f"; {column.phi_rows:,} rows pair a person identifier with health information"
         if total and total > count:
             rationale += f"; first {count:,} of {total:,} rows read"
         group = self.obs.add_aggregate(
             category, column.kind, verdict, reason, column=column.label,
             counts={"occurrences": column.populated, "distinct": column.distinct, REAL: real, REVIEW: review,
                     PLACEHOLDER: placeholder, NOT_SENSITIVE: column.verdicts[NOT_SENSITIVE],
-                    "invalid": column.verdicts["invalid"], "rows": rows, "phi_rows": self.phi_rows if phi else 0},
+                    "invalid": column.verdicts["invalid"], "rows": rows, "phi_rows": column.phi_rows if phi else 0},
             examples=column.examples, refs=column.refs, lines=column.lines, severity=severity, rationale=rationale,
             samples=column.samples, reasons=dict(column.reasons))
         group["records"] = max(group.get("records") or 0, count)

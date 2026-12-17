@@ -41,7 +41,7 @@ CONFIG_NAMES = {"dockerfile", "makefile", "procfile", "pg_hba.conf", "postgresql
                 "credentials", "config", "kubeconfig", ".npmrc", ".pypirc", ".dockerignore", "vagrantfile",
                 "jenkinsfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
                 "shadow", "passwd", "hosts", "environment", "cron"}
-DATA_SUFFIX = {".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".parquet", ".sqlite", ".sqlite3", ".db", ".duckdb",
+DATA_SUFFIX = {".dat", ".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".parquet", ".sqlite", ".sqlite3", ".db", ".duckdb",
                ".jsonl", ".ndjson", ".pkl", ".pickle", ".joblib", ".feather", ".arrow", ".avro", ".orc", ".dbf",
                ".mdb", ".accdb", ".sav", ".dta", ".rds", ".rdata", ".h5", ".hdf5", ".npy", ".npz", ".bak", ".dump",
                ".mdf", ".ldf", ".ibd", ".frm", ".myd", ".myi", ".wt", ".rdb", ".hl7", ".edi", ".x12", ".dcm"}

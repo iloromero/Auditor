@@ -20,7 +20,7 @@ from pathlib import PurePosixPath
 from defusedxml import ElementTree
 
 from .config import BASE, Limits
-from .detect import HEALTH, SENSITIVE_HEADER, sample_column_value  # noqa: F401  (v1 compatibility)
+from .detect import HEALTH, SENSITIVE_HEADER, column_type, sample_column_value  # noqa: F401  (v1 compatibility)
 
 OFFICE = {".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm"}
 IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".gif"}
@@ -145,24 +145,46 @@ def external(program: str, args: list[str], data: bytes, seconds: int, output_li
         return process.returncode, data
 
 
+def pdf_text(data: bytes, limits: Limits) -> list[bytes]:
+    if shutil.which("pdftotext") and shutil.which("pdfinfo"):
+        code, info = external("pdfinfo", ["{input}"], data, 15, 128 * 1024, stderr=True)
+        if b"incorrect password" in info.lower() or re.search(rb"(?im)^encrypted:\s+yes", info):
+            raise Bounded("encrypted, not inspected")
+        if not code:
+            code, output = external("pdftotext", ["-layout", "{input}", "-"], data, 25, limits.file_bytes)
+            if not code and output:
+                pages = output.split(b"\f")
+                if pages[-1] == b"":
+                    pages.pop()
+                return pages
+
+    import pdfplumber
+    from pdfplumber.utils.exceptions import PdfminerException
+
+    pages = []
+    remaining = limits.file_bytes
+    try:
+        with pdfplumber.open(io.BytesIO(data)) as document:
+            if document.doc.encryption:
+                raise Bounded("encrypted, not inspected")
+            for page in document.pages:
+                raw = page.extract_text().encode("utf-8")
+                page.close()
+                remaining -= len(raw) + 1
+                if remaining < 0:
+                    raise Bounded("Parser output byte limit reached")
+                pages.append(raw)
+    except PdfminerException as error:
+        raise Bounded("PDF parser failed or document is encrypted") from error
+    return pages
+
+
 def pdf_parts(member: str, data: bytes, limits: Limits):
-    if not shutil.which("pdftotext") or not shutil.which("pdfinfo"):
-        yield Content(member, "PDF", reason="Poppler is unavailable", skipped=True)
+    try:
+        pages = pdf_text(data, limits)
+    except Bounded as error:
+        yield Content(member, "PDF", reason=str(error), skipped=True)
         return
-    code, info = external("pdfinfo", ["{input}"], data, 15, 128 * 1024, stderr=True)
-    if b"incorrect password" in info.lower() or b"encrypted:       yes" in info.lower():
-        yield Content(member, "PDF", reason="encrypted, not inspected", skipped=True)
-        return
-    if code:
-        yield Content(member, "PDF", reason="PDF metadata parser failed", skipped=True)
-        return
-    code, output = external("pdftotext", ["-layout", "{input}", "-"], data, 25, limits.file_bytes)
-    if code:
-        yield Content(member, "PDF", reason="PDF text parser failed", skipped=True)
-        return
-    pages = output.split(b"\f")
-    if pages[-1] == b"":
-        pages.pop()
     if not pages:
         yield Content(member, "PDF", reason="PDF contained no extractable pages", skipped=True)
     for page, raw in enumerate(pages, 1):
@@ -516,7 +538,25 @@ class LibArchive:
         self.lib.archive_read_free(self.handle)
 
 
-def worksheet(data: bytes, member: str, shared: list[str]) -> Content:
+def excel_dates(styles, workbook):
+    from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
+    from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH
+
+    formats = {int(n.get("numFmtId")): n.get("formatCode", "") for n in styles.findall("{*}numFmts/{*}numFmt")}
+    dates = set()
+    for index, xf in enumerate(styles.findall("{*}cellXfs/{*}xf")):
+        number = int(xf.get("numFmtId", "0"))
+        if is_date_format(formats.get(number, BUILTIN_FORMATS.get(number, ""))):
+            dates.add(str(index))
+    properties = workbook.find("{*}workbookPr")
+    mac = properties is not None and properties.get("date1904") in {"1", "true"}
+    return dates, MAC_EPOCH if mac else WINDOWS_EPOCH
+
+
+def worksheet(data: bytes, member: str, shared: list[str], dates=(), epoch=None) -> Content:
+    from openpyxl.utils.datetime import from_excel
+
+    birth_columns = set()
     root = ElementTree.fromstring(data)
     rows = root.findall(".//{*}sheetData/{*}row")
     headers: list[str] = []
@@ -543,9 +583,18 @@ def worksheet(data: bytes, member: str, shared: list[str]) -> Content:
                 value = shared[index]
             elif cell_type == "inlineStr":
                 value = "".join(tag.text or "" for tag in cell.findall(".//{*}t"))
+            elif column in birth_columns and value:
+                if cell_type == "d":
+                    value = value.split("T", 1)[0]
+                elif cell_type in (None, "n") and cell.get("s") in dates:
+                    try:
+                        value = from_excel(float(value), epoch).date().isoformat()
+                    except (ValueError, OverflowError, AttributeError):
+                        pass
             values[column] = value
         if row_index == 0 and values:
             headers = [values.get(index, "") for index in range(max(values) + 1)]
+            birth_columns = {i for i, h in enumerate(headers) if column_type(h) == "date-of-birth"}
         elif values:
             table_rows.append((row_index + 1, [values.get(index, "") for index in range(max(values) + 1)]))
         lines.append(" | ".join(value for _, value in sorted(values.items())))
@@ -562,6 +611,24 @@ def archive_parts(data: bytes, suffix: str, member: str, budget: Budget, depth: 
             seen = set()
             spreadsheet = suffix in {".xlsx", ".xlsm"}
             shared_strings = []
+            dates, epoch = set(), None
+            metadata = {}
+            if spreadsheet and {"xl/styles.xml", "xl/workbook.xml"} <= set(archive.namelist()):
+                for key in ("xl/styles.xml", "xl/workbook.xml"):
+                    info = archive.getinfo(key)
+                    if (info.flag_bits & 1 or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)
+                            or info.file_size > max(info.compress_size, 1) * budget.limits.archive_ratio):
+                        break
+                    with archive.open(info) as stream:
+                        metadata[info] = budget.read(stream, info.file_size)
+                if len(metadata) == 2:
+                    try:
+                        dates, epoch = excel_dates(
+                            ElementTree.fromstring(metadata[archive.getinfo("xl/styles.xml")]),
+                            ElementTree.fromstring(metadata[archive.getinfo("xl/workbook.xml")]))
+                    except (ValueError, TypeError, ElementTree.ParseError):
+                        yield Content(member, "Spreadsheet", reason="Date styles unavailable")
+
             if spreadsheet and "xl/sharedStrings.xml" in archive.namelist():
                 info = archive.getinfo("xl/sharedStrings.xml")
                 if info.flag_bits & 1:
@@ -600,15 +667,18 @@ def archive_parts(data: bytes, suffix: str, member: str, budget: Budget, depth: 
                         continue
                     if info.file_size > max(info.compress_size, 1) * budget.limits.archive_ratio:
                         raise Bounded("Archive compression ratio limit reached")
-                    with archive.open(info) as stream:
-                        body = budget.read(stream, info.file_size)
+                    if info in metadata:
+                        body = metadata.pop(info)
+                    else:
+                        with archive.open(info) as stream:
+                            body = budget.read(stream, info.file_size)
                 except (Bounded, RuntimeError, NotImplementedError, zipfile.BadZipFile) as error:
                     reason = str(error) if isinstance(error, Bounded) else "ZIP member could not be read"
                     yield Content(f"{member} / Entry {budget.entries}".strip(" /"), "Archive", reason=reason, skipped=True)
                     continue
                 if spreadsheet and re.fullmatch(r"xl/worksheets/sheet[0-9]+\.xml", name):
                     try:
-                        yield worksheet(body, location, shared_strings)
+                        yield worksheet(body, location, shared_strings, dates, epoch)
                     except (Bounded, ValueError, ElementTree.ParseError):
                         yield Content(location, "Spreadsheet", reason="Worksheet rejected or shared strings unavailable", skipped=True)
                 else:
@@ -639,11 +709,26 @@ def archive_parts(data: bytes, suffix: str, member: str, budget: Budget, depth: 
         archive.close()
 
 
+def dat_delimiter(text: str) -> str | None:
+    """Keep prose rules active unless a recognized header and matching data row indicate a table."""
+    sample = text[:65536]
+    for delimiter in ("|", "\t", ";", ","):
+        reader = csv.reader(io.StringIO(sample), delimiter=delimiter, strict=True)
+        try:
+            header = next(reader, [])
+            if len(header) > 1 and len(next(reader, [])) == len(header) and any(
+                    column_type(field) or SENSITIVE_HEADER.fullmatch(field.strip()) for field in header):
+                return delimiter
+        except csv.Error:
+            continue
+    return None
+
+
 def tabular(member: str, text: str, delimiter: str) -> Content:
     csv.field_size_limit(16 * 1024**2)
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
     headers = next(reader, [])
-    records = max(0, text.count("\n") - (1 if headers else 0))
+    records = max(0, text.count("\n") + int(bool(text) and not text.endswith("\n")) - bool(headers))
 
     def rows():
         source = csv.reader(io.StringIO(text), delimiter=delimiter)
@@ -651,12 +736,21 @@ def tabular(member: str, text: str, delimiter: str) -> Content:
         for row in source:
             yield source.line_num, row
 
-    return Content(member, "CSV" if delimiter == "," else "TSV", text, False, records, headers,
+    return Content(member, "TSV" if delimiter == "\t" else "CSV", text, False, records, headers,
                    tables=[Table("", headers, rows(), records)])
 
 
-def xml_text(data: bytes) -> str:
-    document = ElementTree.fromstring(data)
+def word_tables(document, member):
+    for number, table in enumerate(document.iterfind(".//{*}tbl"), 1):
+        rows = [["".join(t.text or "" for t in cell.iterfind(".//{*}t"))
+                 for cell in row.findall("{*}tc")] for row in table.findall("{*}tr")]
+        if len(rows) > 1:
+            # Keep the document's prose checks separate from the structured table scan.
+            yield Content(f"{member} / Table {number}", "Office XML", records=len(rows) - 1,
+                          tables=[Table("", rows[0], enumerate(rows[1:], 2), len(rows) - 1)])
+
+
+def xml_text(document) -> str:
     lines = ["".join(node.text or "" for node in paragraph.findall(".//{*}t"))
              for paragraph in document.findall(".//{*}p")]
     for node in document.iter():
@@ -671,20 +765,46 @@ def xml_text(data: bytes) -> str:
     return "\n".join(lines)
 
 
+def legacy_word(member: str, stream: bytes) -> Content:
+    """Recover text runs from unencrypted Word 97+ streams, without interpreting macros."""
+    if len(stream) < 32 or stream[:2] != b"\xec\xa5":
+        return Content(member, "Legacy Office", reason="Unknown Word stream", skipped=True)
+    flags = int.from_bytes(stream[10:12], "little")
+    if flags & 0x8100:
+        return Content(member, "Legacy Office", reason="encrypted, not inspected", skipped=True)
+    start = int.from_bytes(stream[24:28], "little")
+    end = int.from_bytes(stream[28:32], "little")
+    if not 32 <= start < end <= len(stream):
+        return Content(member, "Legacy Office", reason="Invalid Word text range", skipped=True)
+    body = stream[start:end]
+    runs = re.finditer(rb"(?:[ -~\t\r\n]\x00){4,}|[ -~\t\r\n]{4,}", body)
+    text = "\n".join(m[0].decode("utf-16-le" if m[0][1] == 0 else "ascii") for m in runs)
+    return Content(member, "Legacy Office", text, skipped=not text,
+                   reason="Partial Word text recovery. Formatting, revisions and embedded objects are unverified")
+
+
 def parse(data: bytes, name: str, member: str, budget: Budget, depth: int = 0, *, office_xml: bool = False,
           companions: dict | None = None):
     suffix = PurePosixPath(name.lower()).suffix
+    utf16 = data.startswith((b"\xff\xfe", b"\xfe\xff"))
     limits = budget.limits
     try:
         if office_xml:
-            yield Content(member, "Office XML", xml_text(data))
+            document = ElementTree.fromstring(data)
+            yield Content(member, "Office XML", xml_text(document))
+            if name.startswith("word/"):
+                yield from word_tables(document, member)
         elif data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
             import olefile
 
             with olefile.OleFileIO(data) as ole:
                 encrypted = ole.exists("EncryptedPackage") or ole.exists("EncryptionInfo")
+                if not encrypted and ole.exists("WordDocument"):
+                    with ole.openstream("WordDocument") as stream:
+                        yield legacy_word(member, stream.read(limits.file_bytes))
+                    return
             yield Content(member, "Legacy Office", reason="encrypted, not inspected" if encrypted else
-                          "Legacy Office content has no approved extractor", skipped=encrypted)
+                          "Legacy Office content has no approved extractor", skipped=True)
         elif data.startswith((b"%PDF-",)) or suffix == ".pdf":
             yield from pdf_parts(member, data, limits)
         elif data.startswith(b"SQLite format 3\0"):
@@ -721,17 +841,16 @@ def parse(data: bytes, name: str, member: str, budget: Budget, depth: int = 0, *
               or data[257:262] == b"ustar"):
             yield from archive_parts(data, suffix, member, budget, depth, suffix in OFFICE)
         elif suffix in {".doc", ".xls", ".ppt"}:
-            yield Content(member, "Legacy Office", reason="Legacy Office content has no approved extractor")
-        elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
-            text = data.decode("utf-16")
-            yield Content(member, "Text", text)
+            yield Content(member, "Legacy Office", reason="Legacy Office content has no approved extractor", skipped=True)
         elif PG_DATA_FILE.search(name.replace("\\", "/")) or PurePosixPath(name).name.lower() in {"ibdata1", "dump.rdb", "mysql.ibd"}:
             yield database_strings(member, data, limits)
-        elif b"\0" in data or (data and sum(byte < 32 and byte not in (9, 10, 12, 13, 27, 28, 29, 30, 31) for byte in data[:4096]) > min(4096, len(data)) // 15):
+        elif not utf16 and (b"\0" in data or sum(
+                byte < 32 and byte not in (9, 10, 12, 13, 27, 28, 29, 30, 31)
+                for byte in data[:4096]) > min(4096, len(data)) // 15):
             yield Content(member, "Binary", reason="Unsupported binary format", skipped=True)
         else:
             try:
-                text = data.decode("utf-8-sig")
+                text = data.decode("utf-16" if utf16 else "utf-8-sig")
             except UnicodeDecodeError:
                 from charset_normalizer import from_bytes
 
@@ -745,6 +864,8 @@ def parse(data: bytes, name: str, member: str, budget: Budget, depth: int = 0, *
                       or "http://hl7.org/fhir" in text)
             if suffix in {".csv", ".tsv"}:
                 yield tabular(member, text, "," if suffix == ".csv" else "\t")
+            elif suffix == ".dat" and not health and (delimiter := dat_delimiter(text)):
+                yield tabular(member, text, delimiter)
             elif suffix == ".ipynb":
                 yield from notebook_parts(member, text)
             elif suffix in {".json", ".jsonl", ".ndjson"} and not health and (
