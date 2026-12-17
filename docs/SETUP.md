@@ -34,7 +34,7 @@ Contents
 |---|---|
 | Operating system | Linux with **systemd**, used through a normal user account (no root needed to run Auditor). Developed on Ubuntu 26.04 (systemd 259); this guide was also followed end to end on a fresh Ubuntu 24.04. |
 | Python | **Python 3.12** available as `python3.12`. |
-| Tools | `git`, `curl`, `openssl`, `sha256sum` (coreutils) and `tar`. |
+| Tools | `git`, `curl`, `openssl`, `sha256sum` (coreutils) `tar` and `prlimit` (util-linux). |
 | Processor | x86-64 or 64-bit ARM. Gitleaks has builds for both; on other architectures Auditor runs without Gitleaks. |
 | Memory and disk | 8 GB RAM is comfortable for most audits (more for very large archives or databases). About 2 GB of disk for the Python environment and language model, plus room for the files you audit and their reports. |
 | Network | Internet access during installation (Python packages, Gitleaks) and for `update-data`. **Audits themselves run offline.** For the alternative, see [Install without internet access](#16-install-without-internet-access). |
@@ -51,7 +51,7 @@ running after logout (`loginctl enable-linger`) and Docker for deep database mod
 sudo apt update
 sudo apt install -y git curl openssl python3.12 python3.12-venv
 # Optional, for wider coverage (see section 13):
-sudo apt install -y poppler-utils tesseract-ocr tesseract-ocr-eng libarchive-tools libmagic1
+sudo apt install -y poppler-utils tesseract-ocr tesseract-ocr-eng libarchive-tools libmagic1 fonts-dejavu-core
 ```
 
 If your release has no `python3.12` package (some ship only a newer Python), let [uv](https://docs.astral.sh/uv/)
@@ -66,7 +66,7 @@ uv venv --python 3.12 --seed .venv      # downloads Python 3.12 if needed; --see
 
 ```bash
 sudo dnf install -y git curl openssl python3.12
-sudo dnf install -y poppler-utils tesseract tesseract-langpack-eng bsdtar file-libs   # optional
+sudo dnf install -y poppler-utils tesseract tesseract-langpack-eng bsdtar file-libs dejavu-sans-fonts   # optional
 ```
 
 **Other distributions**: install the equivalents of the packages above, or use uv for Python 3.12 as described.
@@ -369,14 +369,35 @@ database, and are removed afterwards. Licenses are listed in [THIRD_PARTY.md](..
 
 ## 13. Optional: OCR and more archive formats
 
-These system tools widen coverage when present; Auditor uses them automatically:
+For scanned documents install **Poppler, Tesseract and the English language data** on the machine running Auditor. No external OCR service, API key or desktop office suite is required. Auditor discovers the tools on the worker's PATH and reads the files offline.
 
-| Tool | Package (Ubuntu) | Adds |
+| Application | Ubuntu packages | Purpose |
 |---|---|---|
-| `pdftotext` | `poppler-utils` | Text from PDFs |
-| `tesseract` | `tesseract-ocr`, `tesseract-ocr-eng` | Text from images and scanned PDFs |
-| `bsdtar` | `libarchive-tools` | 7z and RAR archives, more archive variants |
-| libmagic | `libmagic1` | File type detection by content |
+| Poppler | `poppler-utils` | `pdfinfo` and `pdftotext` read digital PDFs. `pdftoppm` renders scanned pages. `pdfimages` locates large images on pages that also have digital text. |
+| Tesseract | `tesseract-ocr`, `tesseract-ocr-eng` | English OCR for scanned PDF pages, images, multipage TIFFs and supported images embedded in Word, Excel or PowerPoint documents. |
+| DejaVu Sans | `fonts-dejavu-core` | Font used by the synthetic scan tests. |
+| libarchive | `libarchive-tools` | Additional archive formats such as 7z and RAR. |
+| libmagic | `libmagic1` or the distribution equivalent | File type support. |
+
+On Ubuntu 24.04, an administrator can add the OCR tools to an existing installation with these commands.
+
+```bash
+sudo apt update
+sudo apt install -y poppler-utils tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+```
+
+On Fedora use `sudo dnf install -y poppler-utils tesseract tesseract-langpack-eng dejavu-sans-fonts`.
+
+Run the following as the service user from the Auditor folder after installation.
+
+```bash
+scripts/check_dependencies.sh --require-ocr
+.venv/bin/python -m pytest -q tests/test_scanned_documents.py
+```
+
+The checker also runs during installation. Without `--require-ocr` it reports missing OCR tools as optional. It checks Python, the Presidio model, document readers and system tools. Gitleaks is a separate secret scanner. A missing Gitleaks binary reduces secret coverage. The seven generated scan tests exercise real OCR without starting an audit.
+
+If the checker reports missing language data, verify that `tesseract --list-langs` contains `eng`. The worker requests English explicitly. A different language pack alone will not change OCR language. If PDF rendering is missing, digital text may still be readable through the Python fallback. Check coverage for unreadable pages, tool failures and limits. OCR can misread digits, handwriting, rotated text and low-resolution scans. It cannot verify the absence of sensitive data.
 
 ## 14. Where things are stored
 
@@ -399,16 +420,62 @@ These system tools widen coverage when present; Auditor uses them automatically:
 
 ## 15. Update, back up or uninstall
 
-**Update**
+**Update an existing installation**
 
-```bash
-cd ~/Auditor
-git pull
-scripts/install.sh                      # with the same options you installed with
-systemctl --user restart auditor-web.service
-```
+1. Sign in as the Linux user who installed Auditor. Wait for scans, reviews and downloads to finish. Use the actual checkout path. Record the commit and existing service settings, especially the listener, port, TLS mode and proxy URL. If Git reports local edits or a different branch, reconcile them before pulling.
 
-Audits, settings and rules are kept. Old reports are rebuilt in the current layout when downloaded.
+   ```bash
+   cd ~/Auditor
+   git status --short --branch
+   git rev-parse HEAD
+   systemctl --user cat auditor-web.socket auditor-web.service
+   ```
+
+2. Install missing system packages from section 2, including the OCR packages in section 13. Have an administrator do this if needed. On a disconnected host, stage the packages, Git update, wheel bundle and Gitleaks first (section 16). Check that you can access the update before stopping the dashboard.
+
+   ```bash
+   git fetch origin main
+   git diff --stat HEAD origin/main
+   ```
+
+3. Stop both units to prevent socket activation while updating. Make a private backup on protected storage with enough free space. Include any custom unit overrides. The following example uses the default user paths and omits the audit input.
+
+   ```bash
+   systemctl --user stop auditor-web.socket auditor-web.service
+   umask 077
+   backup="$HOME/auditor-backup-$(date +%Y%m%d-%H%M%S)"
+   mkdir -m 700 "$backup"
+   git rev-parse HEAD > "$backup/commit"
+   tar -czf "$backup/installation.tar.gz" state Output .private
+   tar -C "$HOME" -czf "$backup/user.tar.gz" .config/auditor .config/systemd/user/auditor-web.{socket,service}
+   tar -tzf "$backup/installation.tar.gz" > /dev/null
+   tar -tzf "$backup/user.tar.gz" > /dev/null
+   ```
+
+   Check each command succeeded before continuing. Treat these backups as sensitive because they contain reports, keys and settings.
+
+4. Update the checkout and reinstall the pinned Python packages. Reuse your original installer options from section 4. The first command after the merge below applies to default HTTPS installations. For a proxy or custom listener, **replace** that installer line with your original options. The installer rewrites and starts the user units.
+
+   ```bash
+   git merge --ff-only origin/main
+   scripts/install.sh
+   ```
+
+   For a proxy, an example replacement is `scripts/install.sh --tls proxy --listen 127.0.0.1 --port 8113 --https-url https://auditor.example.lan/`. Use your own URL and port. If your units are managed separately, use `--no-units` with your existing TLS option, then start the managed units yourself. A present `vendor/wheels/` selects offline installation, so refresh it to match the updated lock file.
+
+5. Check the installation, test generated scans, and confirm the dashboard opens at the recorded URL. These tests leave the existing audit history alone.
+
+   ```bash
+   scripts/check_dependencies.sh --require-ocr
+   .venv/bin/python -m pytest -q tests/test_scanned_documents.py
+   systemctl --user status auditor-web.socket auditor-web.service --no-pager
+   ```
+
+   Expect seven passing OCR tests. If a tool is missing, use section 13 and rerun the checks. On a connected machine, refresh reference data with `.venv/bin/auditor update-data`. Check the dashboard settings and review the coverage panel after your next audit. Starting a new audit replaces previous results.
+
+6. If the update fails, keep the backup and stop the units before recovery. Restore the recorded revision in a clean checkout, rebuild its matching environment and restore the saved installation and user files to their original locations. Run `systemctl --user daemon-reload` and `systemctl --user start auditor-web.socket auditor-web.service`. Check the old dashboard and settings before resuming audits.
+
+**Moving to another machine** — Follow sections 1–5 on the destination as the intended service user. Build a fresh Python environment and generate units and certificates for that machine. Run the checks in step 5. For an authorized migration of previous results, stop the destination units first, preserve the matching evidence key, and transfer only the required protected settings, state and reports. Recheck model addresses, storage permissions and proxy configuration. Avoid copying the old virtual environment, host-specific TLS keys or systemd paths.
 
 **Back up** `state/`, `~/.config/auditor/` and, if you use them, `.private/` and `Output/`. Keep the evidence key in
 `~/.config/auditor/`: without it, **Check original example** cannot verify values for existing audits.
@@ -424,19 +491,22 @@ rm -rf ~/Auditor ~/.config/auditor          # removes all audits, reports, setti
 
 ## 16. Install without internet access
 
-On a machine with internet access, the same architecture and Python 3.12:
+Use a connected staging machine with matching Linux distribution, architecture and Python 3.12. Arrange an offline system package repository or installation media for section 2, including Poppler, Tesseract, English data and dependencies. Python wheels do not supply those programs. Start with a clean clone to avoid transferring local input, reports or keys. For ARM64 use the arm64 Gitleaks archive in place of x64.
 
 ```bash
 git clone https://github.com/iloromero/Auditor.git && cd Auditor
-python3.12 -m pip download -r requirements.lock -d vendor/wheels       # about 530 MB
+python3.12 -m pip download --only-binary=:all: -r requirements.lock -d vendor/wheels
+(cd vendor/wheels && sha256sum *.whl > SHA256SUMS)
+git bundle create ../auditor.bundle main
+curl -fLO https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt
 curl -fLO https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
 ```
 
-Then copy the folder to the offline machine and:
+Transfer the bundle, wheel directory, Gitleaks archive and trusted checksums through approved media. Verify integrity on the destination. For a fresh install run `git clone -b main /path/to/auditor.bundle Auditor`. For an existing checkout replace the network fetch in section 15 with `git fetch /path/to/auditor.bundle main`, inspect `git diff --stat HEAD FETCH_HEAD` and use `git merge --ff-only FETCH_HEAD` after backing up. Copy the matching wheels to `vendor/wheels/` inside the checkout and run `(cd vendor/wheels && sha256sum -c SHA256SUMS)`. Create `tools/bin/` with `mkdir -p tools/bin` if needed.
 
 1. Unpack Gitleaks into `tools/bin/` (`tar -xzf gitleaks_8.30.1_linux_x64.tar.gz -C tools/bin gitleaks`) after
    checking its SHA-256 against the release's checksums file.
-2. Run `scripts/install.sh`. With `vendor/wheels` present, it installs Python packages without the internet.
+2. Run `scripts/install.sh`. With `vendor/wheels` present, it uses local wheels including the hash-pinned spaCy model and skips the Gitleaks download. Preserve the original installer flags when updating.
 3. For reference data, run `.venv/bin/auditor update-data` on an online installation and copy its
    `tools/reference/` folder across.
 
