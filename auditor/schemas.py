@@ -2,7 +2,9 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from .config import AUTO_WORKER_CAP, MAX_WORKERS
 
 Category = Literal["Security", "PHI", "PII", "Secrets"]
 Severity = Literal["critical", "high", "medium", "low"]
@@ -36,6 +38,29 @@ class APIError(BaseModel):
 class LockSettings(BaseModel):
     idle_minutes: int = Field(default=10, ge=1, le=240, description="Minutes without keyboard, mouse or touch input before the dashboard locks its screen.",
                               examples=[10])
+
+
+class PerformanceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    scan_workers: int = Field(default=0, ge=0, le=MAX_WORKERS,
+                              description=f"Worker processes for the file scan of new audits. 0 means Auto: one fewer than the "
+                                          f"available CPUs, at most {AUTO_WORKER_CAP}. 1 to {MAX_WORKERS} sets a fixed count.",
+                              examples=[0, 8])
+
+
+class PerformanceView(PerformanceSettings):
+    cpus: int = Field(description="Logical CPUs Auditor may use on this computer: its CPU affinity, reduced by any container or cgroup CPU limit.",
+                      examples=[32])
+    auto_workers: int = Field(description="Workers Auto uses on this computer: the capped default, or the `workers` value of limits.json when set.",
+                              examples=[16])
+    auto_cap: int = Field(description="The most workers Auto ever picks, however many CPUs there are.", examples=[AUTO_WORKER_CAP])
+    max_workers: int = Field(description="The highest fixed worker count allowed, set by the scan sandbox's open-file and process limits.",
+                             examples=[MAX_WORKERS])
+    effective_workers: int = Field(description="Workers the next audit will start, before any reduction for audits with fewer files.",
+                                   examples=[16])
+    worker_memory_mib: int = Field(description="Memory limit of each worker in MiB; the scan's total memory limit grows with the worker count.",
+                                   examples=[2048])
 
 
 class LockView(LockSettings):

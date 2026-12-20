@@ -44,7 +44,7 @@ def worker_process(action: str, root: Path, paths: Paths, unit: str, *, workers:
     if custom_patterns is not None:
         # Only the path travels on the command line; the values stay in the owner-only state file.
         arguments += ["--custom-patterns", str(custom_patterns)]
-    properties = worker_properties(root, paths)
+    properties = worker_properties(root, paths, workers)
     if action == "paths":
         properties += ("RuntimeMaxSec=15",)
     if action == "spotcheck":
@@ -64,9 +64,10 @@ def worker_process(action: str, root: Path, paths: Paths, unit: str, *, workers:
                 process.terminate()
 
 
-def worker_properties(root: Path, paths: Paths) -> tuple[str, ...]:
+def worker_properties(root: Path, paths: Paths, workers: int | None = None) -> tuple[str, ...]:
     limits = paths.limits()
-    memory = 1024 + limits.workers * limits.worker_memory_mib
+    # The memory limit follows the workers this unit actually starts; the limits.json value covers other callers.
+    memory = 1024 + (workers or limits.workers) * limits.worker_memory_mib
     return (
         "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX",
         "ProtectSystem=strict", "ProtectHome=read-only", f'ReadOnlyPaths="{approved_root(root)}"',

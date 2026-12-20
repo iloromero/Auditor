@@ -42,11 +42,53 @@ PYTHON = BASE / ".venv" / "bin" / "python"
 REFERENCE = BASE / "tools" / "reference"
 OPERATOR_CONFIG = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".config" / "auditor"
 JOB_ID = re.compile(r"[0-9a-f]{24}\Z")
+# Auto never starts more scan workers than this, however many CPUs the machine has.
+AUTO_WORKER_CAP = 16
+# The most scan workers any setting may ask for. The scan coordinator keeps two pipes open per worker under its
+# 128 open-file limit, and the scan unit allows 512 processes and threads, so far larger pools fail to start.
+MAX_WORKERS = 32
+
+
+def cgroup_cpu_limit(membership: Path = Path("/proc/self/cgroup"), mount: Path = Path("/sys/fs/cgroup")) -> int | None:
+    """CPUs allowed by the cgroup v2 CPU quota of this process or any parent group, or None when unlimited."""
+    try:
+        line = next(item for item in membership.read_text().splitlines() if item.startswith("0::"))
+    except (OSError, StopIteration):
+        return None
+    group = mount / line[3:].strip().lstrip("/")
+    limit = None
+    for folder in (group, *group.parents):
+        if not folder.is_relative_to(mount):
+            break
+        try:
+            quota, period = (folder / "cpu.max").read_text().split()[:2]
+        except (OSError, ValueError):
+            continue
+        if quota != "max" and int(period) > 0:
+            allowed = max(1, -(-int(quota) // int(period)))
+            limit = allowed if limit is None else min(limit, allowed)
+    return limit
+
+
+def available_cpus() -> int:
+    """Logical CPUs this process may run on: its CPU affinity, reduced by any container or cgroup CPU quota."""
+    count = len(os.sched_getaffinity(0))
+    try:
+        quota = cgroup_cpu_limit()
+    except ValueError:
+        quota = None
+    return max(1, min(count, quota) if quota else count)
+
+
+def auto_workers(cpus: int | None = None) -> int:
+    """Auto worker count: one CPU kept for the coordinator and dashboard, never more than AUTO_WORKER_CAP."""
+    cpus = available_cpus() if cpus is None else cpus
+    return max(1, min(cpus - 1, AUTO_WORKER_CAP))
 
 
 @dataclass(frozen=True)
 class Limits:
-    workers: int = max(1, len(os.sched_getaffinity(0)) - 1)
+    workers: int = auto_workers()
     reads: int = 16
     open_files: int = 128
     max_files: int = 250_000

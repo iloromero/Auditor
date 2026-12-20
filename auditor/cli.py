@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from .config import TARGET, Paths, approved_root, installation_paths
+from .config import MAX_WORKERS, TARGET, Paths, approved_root, installation_paths
 from .isolation import launch_coordinator, worker_process
 from .jobs import Busy, InvalidJob, finalize, list_jobs, load_job, new_id, preview, report_file, resume, scan
 
@@ -18,7 +18,7 @@ def parser() -> argparse.ArgumentParser:
     commands = arguments.add_subparsers(dest="command", required=True)
     scan_command = commands.add_parser("scan", help="Start a scan and wait for its report")
     scan_command.add_argument("--root", default=str(TARGET), help="Production Target or a synthetic root under tests/fixtures")
-    scan_command.add_argument("--workers", type=int, choices=range(1, 257), metavar="1–256")
+    scan_command.add_argument("--workers", type=int, choices=range(1, MAX_WORKERS + 1), metavar=f"1–{MAX_WORKERS}")
     scan_command.add_argument("--offline", action="store_true", help="Skip model review and publish a partial report")
     for command in ("preview", "locate"):
         task = commands.add_parser(command)

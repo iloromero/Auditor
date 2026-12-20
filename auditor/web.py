@@ -34,10 +34,11 @@ from .model import SLOTS, ModelError, as_dict, model_configuration, slot_endpoin
 from .progress import completed_rule_details, completed_rule_steps, model_activity, scope_counts, stage_progress
 from .placeholder import BUILTIN_CHECKS
 from .tool_settings import ToolSettings, configured_tools
+from .performance import performance_view, save_performance
 from .schemas import (
     APIError, Action, AffectedFiles, AuditStart, AuditSummary, AuditView, BuiltinCheck, BuiltinToggle, Category, Confidence, Count,
     CoveragePage, DiscoveredModels, EvidenceDetail, FindingPage, Health, HelperAddress, Info, LockSettings, LockView, ModelAddress, PasswordChange, PasswordState, UnlockRequest, ModelSettings,
-    Preview, Qualification, QualificationRun, QualificationStarted, RuleExamples, RuleFamily, RuleTestResult, RuleTestSample, SessionView, SuppressionDraft, Severity, SuppressionCreate, SuppressionToggle, SuppressRequest,
+    PerformanceSettings, PerformanceView, Preview, Qualification, QualificationRun, QualificationStarted, RuleExamples, RuleFamily, RuleTestResult, RuleTestSample, SessionView, SuppressionDraft, Severity, SuppressionCreate, SuppressionToggle, SuppressRequest,
     Suppression, Suppressions, VerdictFilter, VerdictOverride,
 )
 from . import suppress as suppressions_store
@@ -782,6 +783,26 @@ def create_app(paths: Paths | None = None, root: LocalPath = TARGET, *, fixture_
         except (OSError, ValueError):
             raise HTTPException(503, "The lock setting could not be saved.") from None
         return lock_view(body)
+
+    @settings.get("/performance", summary="Read the scan worker setting", operation_id="get_performance_settings",
+                  description="Returns the saved scan worker setting (0 for Auto), the CPUs Auditor may use on this computer, what Auto picks here, the allowed range and the worker count the next audit will start. Read-only; inspects only CPU affinity, cgroup CPU limits and Auditor's own settings files. Requires an operator session. Returns 503 when the saved setting or limits.json cannot be read.",
+                  dependencies=[Depends(operator)], responses=error_docs(401, 403, 503))
+    def get_performance_settings() -> PerformanceView:
+        try:
+            return performance_view(get_paths())
+        except (OSError, ValueError, TypeError):
+            raise HTTPException(503, "The performance settings could not be loaded.") from None
+
+    @settings.put("/performance", summary="Save the scan worker setting", operation_id="save_performance_settings",
+                  description="Saves how many worker processes the file scan of new audits starts: 0 for Auto (one fewer than the available CPUs, capped) or a fixed count within the allowed range. A running audit keeps its workers. Writes only the owner-only state folder. Idempotent. Requires HTTPS, an operator session and CSRF token. Returns 422 for a count outside the allowed range.",
+                  dependencies=[Depends(mutation)], responses=error_docs(401, 403, 422, 503))
+    def save_performance_settings(body: PerformanceSettings) -> PerformanceView:
+        try:
+            paths = get_paths()
+            save_performance(paths, body)
+            return performance_view(paths, body)
+        except (OSError, ValueError, TypeError):
+            raise HTTPException(503, "The performance settings could not be saved.") from None
 
     @settings.get("/qualification", summary="Read model qualification", operation_id="get_qualification",
                   description="Returns this installation's latest per-model, per-task-type qualification results (precision on Placeholder, recall on Real, valid JSON rate and latency), whether each slot still runs the model that was tested, the progress of a qualification started from the dashboard, and whether a primary model is configured. A fresh installation has no results until qualification runs on its own model servers. Read-only. Requires an operator session.",

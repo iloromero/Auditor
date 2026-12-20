@@ -132,7 +132,7 @@
         <li><strong>Local OSV reference data</strong> lets Auditor check pinned dependency versions against known vulnerability advisories.</li>
         <li><strong>Auditor’s built-in rules</strong> check for sensitive fields and risky settings and validate identifiers with checksums where applicable.</li>
       </ul>
-      <p>Auditor records rule findings as the scan runs. They remain available when model review is off or unavailable. <strong>Settings → Detection sensitivity</strong> turns each tool on or off and sets its thresholds, and lists your organization's own domains and hosts so they are judged correctly.</p>
+      <p>Auditor records rule findings as the scan runs. They remain available when model review is off or unavailable. <strong>Settings → Detection sensitivity</strong> turns each tool on or off and sets its thresholds, and lists your organization's own domains and hosts so they are judged correctly. <strong>Settings → Performance</strong> sets how many files are scanned at once: Auto keeps one CPU free and uses at most 16 workers.</p>
       <h2 id="about-local-model-review-and-coverage">Local model review and coverage</h2>
       <p>Every finding is <strong>Real</strong>, <strong>Needs review</strong> or <strong>Placeholder / not sensitive</strong>. Deterministic rules decide first and recognize placeholder and fake data. Local models then judge uncertain findings, confirm real ones, double-check placeholders and correlate findings across files. A model works on a type of finding only after it qualifies on a labeled test set; <strong>Settings → Model qualification</strong> runs the test on this installation's own model servers and shows the results. A fresh installation starts with no results, so audits use the rules alone until you run it. Models can raise a placeholder only to Needs review, can lower a rule-Real finding only to Needs review, and never change vendor keys, private keys or validated identifiers in labeled columns.</p>
       <p><strong>Settings → Models</strong> sets one primary model and up to two helpers, each on its own serving endpoint on this machine or your private network. Enter their addresses or use <strong>Discover local models</strong>. A server that needs a key reads it from a file in <code>~/.config/auditor/keys/</code>, and a helper can have quiet hours when it is not used. With no model set, or with <strong>Use local models</strong> switched off, audits run on the rules alone.</p>
@@ -171,6 +171,7 @@
           <a href="#/settings/rules" data-section="rules"><span class="nav-title">False-positive rules</span><span class="nav-hint">Hide test and example data</span></a>
           <a href="#/settings/patterns" data-section="patterns"><span class="nav-title">Custom patterns</span><span class="nav-hint">Your own names and identifiers</span></a>
           <a href="#/settings/detection" data-section="detection"><span class="nav-title">Detection sensitivity</span><span class="nav-hint">Tools and thresholds</span></a>
+          <a href="#/settings/performance" data-section="performance"><span class="nav-title">Performance</span><span class="nav-hint">Scan workers and CPUs</span></a>
           <a href="#/settings/lock" data-section="lock"><span class="nav-title">Screen lock</span><span class="nav-hint">Idle lock and password</span></a>
         </nav>
         <div class="settings-content">
@@ -318,6 +319,24 @@
       <div class="actions">
         <button class="secondary" id="close-tool-settings" type="button">Discard changes</button>
         <button id="save-tool-settings" type="submit">Save sensitivity</button>
+      </div>
+    </form>
+        </section>
+        <section class="settings-section" id="settings-performance" data-section="performance" hidden>
+    <h2 id="performance-title">Performance</h2>
+    <p>Changes apply to new audits. A running audit keeps its workers.</p>
+    <form id="performance-form">
+      <fieldset>
+        <legend>File scan</legend>
+        <label><span class="label-text">Scan workers <button type="button" class="info" data-info="scan-workers"><span aria-hidden="true">i</span></button></span>
+          <select name="scan_workers" id="scan-workers"></select>
+        </label>
+        <p id="performance-help" class="filter-help"></p>
+      </fieldset>
+      <p id="performance-error" class="notice" role="alert"></p>
+      <div class="actions">
+        <button class="secondary" id="performance-cancel" type="button">Discard changes</button>
+        <button id="save-performance" type="submit">Save</button>
       </div>
     </form>
         </section>

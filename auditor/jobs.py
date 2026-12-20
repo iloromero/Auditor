@@ -23,6 +23,7 @@ from .review import ReviewRunner
 from .scan_timing import add_totals, merge_windows
 from .custom_rules import FILE as CUSTOM_FILE
 from .tool_settings import configured_tools
+from .performance import scan_workers
 
 ACTIVE = {"Preparing", "Running", "Reviewing"}
 FINISHED = {"Complete", "Incomplete", "Finalized without model review", "Canceled"}
@@ -218,6 +219,8 @@ def scan(paths: Paths, root: Path, job_id: str, workers: int | None = None, *, o
             raise InvalidJob("Audit ID already exists")
         paths.evidence_key()
         tool_settings = configured_tools(paths, limits).model_dump()
+        # Settings → Performance, or Auto; one place caps every source of the count.
+        workers = scan_workers(paths, workers)
         maintenance(paths, limits.retention_days)
         if replace_previous:
             # "New audit": the previous audits, their reports and temporary files go before the new one starts.
