@@ -44,9 +44,21 @@ OPERATOR_CONFIG = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".config" / "auditor"
 JOB_ID = re.compile(r"[0-9a-f]{24}\Z")
 # Auto never starts more scan workers than this, however many CPUs the machine has.
 AUTO_WORKER_CAP = 16
-# The most scan workers any setting may ask for. The scan coordinator keeps two pipes open per worker under its
-# 128 open-file limit, and the scan unit allows 512 processes and threads, so far larger pools fail to start.
-MAX_WORKERS = 32
+# The most scan workers any setting may ask for. The open-file and task limits below grow with the worker count.
+MAX_WORKERS = 256
+
+
+def descriptor_budget(open_files: int, workers: int) -> int:
+    """Open-file limit of the scan coordinator and of each worker.
+
+    The coordinator holds two pipes per pool worker, and every forked worker inherits them (measured: 2 per worker
+    plus 9), so each worker keeps its own `open_files` on top, with the same again plus 32 as headroom."""
+    return open_files + 4 * workers + 32
+
+
+def task_budget(workers: int) -> int:
+    """TasksMax of the scan unit: processes and threads. A worker is one thread; a Gitleaks run peaks at 7 threads."""
+    return max(512, 128 + 16 * workers)
 
 
 def cgroup_cpu_limit(membership: Path = Path("/proc/self/cgroup"), mount: Path = Path("/sys/fs/cgroup")) -> int | None:

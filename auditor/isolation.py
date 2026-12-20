@@ -7,7 +7,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
-from .config import BASE, PYTHON, TARGET, Paths, approved_root
+from .config import BASE, PYTHON, TARGET, Paths, approved_root, task_budget
 
 CONTROL = "/usr/bin/systemctl"
 RUN = "/usr/bin/systemd-run"
@@ -66,12 +66,13 @@ def worker_process(action: str, root: Path, paths: Paths, unit: str, *, workers:
 
 def worker_properties(root: Path, paths: Paths, workers: int | None = None) -> tuple[str, ...]:
     limits = paths.limits()
-    # The memory limit follows the workers this unit actually starts; the limits.json value covers other callers.
-    memory = 1024 + (workers or limits.workers) * limits.worker_memory_mib
+    # Memory and task limits follow the workers this unit actually starts; the limits.json value covers other callers.
+    workers = workers or limits.workers
+    memory = 1024 + workers * limits.worker_memory_mib
     return (
         "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX",
         "ProtectSystem=strict", "ProtectHome=read-only", f'ReadOnlyPaths="{approved_root(root)}"',
-        "TemporaryFileSystem=/tmp:mode=0700,size=8G /var/tmp:ro", "TasksMax=512", f"MemoryMax={memory}M",
+        "TemporaryFileSystem=/tmp:mode=0700,size=8G /var/tmp:ro", f"TasksMax={task_budget(workers)}", f"MemoryMax={memory}M",
         "SystemCallFilter=~@mount @reboot @swap @privileged",
     )
 

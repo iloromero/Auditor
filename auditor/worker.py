@@ -24,7 +24,7 @@ from collections import deque
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
-from .config import BASE, Limits, Paths, approved_root
+from .config import BASE, Limits, Paths, approved_root, descriptor_budget
 from .detect import Observations, masked_path, opaque
 from .extract import Bounded, Budget, Content, external, parse
 from .git_history import pack_contents
@@ -139,7 +139,8 @@ def initialize(root: int, limits: Limits, key: bytes, expansion, reference: Path
     output = max(limits.file_bytes, 1024**2)
     resource.setrlimit(resource.RLIMIT_FSIZE, (output, output))
     current, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    maximum = min(limits.open_files, hard) if hard >= 0 else limits.open_files
+    budget = descriptor_budget(limits.open_files, limits.workers)
+    maximum = min(budget, hard) if hard >= 0 else budget
     resource.setrlimit(resource.RLIMIT_NOFILE, (maximum, maximum))
     signal.signal(signal.SIGALRM, worker_alarm)
     os.environ.update({"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1",

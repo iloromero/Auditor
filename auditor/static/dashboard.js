@@ -151,22 +151,45 @@ async function openLockSettings() {
   byId("lock-form").elements.namedItem("idle_minutes").value = idleMinutes;
   assign("lock-error", "");
 }
-function showPerformance(values) {
-  const select = byId("scan-workers");
-  const choices = [node("option", `Auto (${values.auto_workers} ${values.auto_workers === 1 ? "worker" : "workers"})`)];
-  choices[0].value = "0";
-  for (let count = 1; count <= values.max_workers; count++) {
-    const option = node("option", String(count));
-    option.value = String(count);
-    choices.push(option);
-  }
-  select.replaceChildren(...choices);
-  select.value = String(values.scan_workers);
-  const gib = (values.worker_memory_mib / 1024).toLocaleString(undefined, {maximumFractionDigits: 1});
-  assign("performance-help", `Auditor may use ${values.cpus} ${values.cpus === 1 ? "CPU" : "CPUs"} on this computer. ` +
-    `Auto uses one fewer, up to ${values.auto_cap}. The next audit starts ${values.effective_workers} ` +
-    `${values.effective_workers === 1 ? "worker" : "workers"}, each with up to ${gib} GiB of memory.`);
+let performanceValues = null;
+const plural = (count, word) => `${count.toLocaleString()} ${word}${count === 1 ? "" : "s"}`;
+const gibibytes = mib => (mib / 1024).toLocaleString(undefined, {maximumFractionDigits: 1});
+function performanceMode() {
+  const fixed = byId("scan-mode").value === "fixed";
+  const count = byId("scan-count");
+  byId("scan-count-row").hidden = !fixed;
+  // A hidden field must not block saving Auto.
+  count.disabled = !fixed;
+  if (fixed && !count.value) count.value = String(performanceValues?.auto_workers || 1);
+  performanceWarning();
 }
+function performanceWarning() {
+  const values = performanceValues;
+  if (!values) return;
+  const fixed = byId("scan-mode").value === "fixed";
+  const workers = fixed ? byId("scan-count").valueAsNumber : values.auto_workers;
+  const notes = [];
+  if (Number.isFinite(workers) && workers > values.cpus)
+    notes.push(`${plural(workers, "worker")} is more than the ${plural(values.cpus, "CPU")} Auditor may use here, so the extra workers wait for a CPU.`);
+  const limit = Number.isFinite(workers) ? 1024 + workers * values.worker_memory_mib : 0;
+  if (values.memory_mib && limit > values.memory_mib)
+    notes.push(`The scan may then use up to ${gibibytes(limit)} GiB of memory, more than the ${gibibytes(values.memory_mib)} GiB this computer has.`);
+  assign("performance-warning", notes.join(" "));
+}
+function showPerformance(values) {
+  performanceValues = values;
+  byId("scan-mode").options[0].textContent = `Auto (${plural(values.auto_workers, "worker")})`;
+  byId("scan-mode").value = values.scan_workers ? "fixed" : "auto";
+  const count = byId("scan-count");
+  count.max = String(values.max_workers);
+  count.value = values.scan_workers ? String(values.scan_workers) : "";
+  assign("performance-help", `Auditor may use ${plural(values.cpus, "CPU")} on this computer. ` +
+    `Auto uses one fewer, up to ${values.auto_cap}; a fixed number can be 1 to ${values.max_workers}. ` +
+    `The next audit starts ${plural(values.effective_workers, "worker")}, each with up to ${gibibytes(values.worker_memory_mib)} GiB of memory.`);
+  performanceMode();
+}
+byId("scan-mode").addEventListener("change", performanceMode);
+byId("scan-count").addEventListener("input", performanceWarning);
 async function openPerformance() {
   assign("performance-error", "");
   try {
@@ -178,11 +201,12 @@ async function openPerformance() {
 action("performance-cancel", () => openPerformance().then(() => toast("Changes discarded.")));
 byId("performance-form").addEventListener("submit", async event => {
   event.preventDefault();
+  const fixed = byId("scan-mode").value === "fixed";
   const button = byId("save-performance");
   button.disabled = true;
   assign("performance-error", "");
   try {
-    showPerformance(await api("/api/settings/performance", "PUT", {scan_workers: Number(byId("scan-workers").value)}));
+    showPerformance(await api("/api/settings/performance", "PUT", {scan_workers: fixed ? byId("scan-count").valueAsNumber : 0}));
     toast("Scan workers saved for the next audit.");
   } catch (error) { assign("performance-error", error.message); }
   finally { button.disabled = false; }
@@ -1483,7 +1507,7 @@ const INFO = {
   "internal-domains": {title: "Internal DNS domains", intro: "Your organization's internal DNS domains, such as corp.local. Hostnames under them found in connection strings are reported as internal hostnames.",
     outro: "Common internal endings such as .internal, .local and .corp are recognized without this list."},
   "scan-workers": {title: "Scan workers", intro: "How many files Auditor reads and checks at the same time. More workers finish large audits sooner but use more CPU and memory; each worker may use up to its memory limit.",
-    outro: "Auto keeps one CPU free for the dashboard and starts at most 16 workers, which suits large servers too. Choose a fixed number to use more or fewer CPUs; the highest allowed number comes from the scan sandbox's file and process limits."},
+    outro: "Auto keeps one CPU free for the dashboard and starts at most 16 workers. On a large server, choose a fixed number to use more CPUs, up to 256; the scan sandbox's file and process limits grow with it. More workers than CPUs, or more worker memory than the computer has, gives no gain and shows a warning."},
   "osv-fixes": {title: "Only ranges with a known fix", intro: "Reports a dependency vulnerability only when the advisory names a fixed version, so every finding has an upgrade path. Advisories without a fix are left out."},
   "rule-applies": {title: "Applies to", intro: "The finding type the rule hides. Every rule hides any type that also matches the other fields.",
     outro: "Vendor-format keys and private keys can never be hidden; revoke and replace them instead."},

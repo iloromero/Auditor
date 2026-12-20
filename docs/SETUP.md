@@ -414,12 +414,16 @@ If the checker reports missing language data, verify that `tesseract --list-lang
 
 **Scan workers.** By default (Auto) the file scan starts one worker per CPU Auditor may use, minus one, and
 never more than 16, also on servers with hundreds of CPUs. CPU limits of a container or cgroup are respected.
-**Settings → Performance** sets a fixed number from 1 to 32 instead; 32 is the most the scan sandbox's open-file and
-process limits allow.
+**Settings → Performance** sets a fixed number from 1 to 256 instead, for example to use more CPUs on a large server.
+The scan sandbox's limits grow with the number: open files per process are 160 plus 4 per worker, processes and
+threads are 512 or 128 plus 16 per worker, whichever is higher, and memory is 1 GiB plus 2 GiB per worker. The page
+warns when the number exceeds the CPUs or the memory limit exceeds the computer's memory. The systemd user manager's
+own limits (`LimitNOFILE`, `TasksMax`) must be at least that large; common defaults (524288 open files, thousands of
+tasks) are.
 
 **Limits** (optional, `~/.config/auditor/limits.json`) tune resource use, for example
 `{"file_bytes": 67108864, "workers": 4}`. A `workers` value here replaces the Auto count; a fixed number in
-Settings → Performance takes precedence over it, and neither can exceed 32. Supported keys are in [auditor/config.py](../auditor/config.py)
+Settings → Performance takes precedence over it, and neither can exceed 256. Supported keys are in [auditor/config.py](../auditor/config.py)
 (`workers`, `reads`, `worker_memory_mib`, `parser_seconds`, `file_bytes`, `archive_entries`, `archive_depth`,
 `archive_bytes`, `archive_ratio`, `expansion_bytes`, `details_per_category`, `retention_days`,
 `reference_max_age_days`, `deep_database`, `deep_database_seconds`). Changes apply to the next audit.
@@ -546,7 +550,7 @@ journalctl --user -u auditor-web.service -n 50
 | "Gitleaks checks stay off" during installation | The download or checksum failed. Run the installer again when online, or install Gitleaks manually (section 16). |
 | Deep database files listed as coverage gaps ("Docker is not installed" or a restore failure) | Docker or the `auditor-db-*` images are missing (section 12). |
 | AI review says "unavailable" | Check the model status under **Model configuration and audit status** on the audit page. Common causes: no primary model, server unreachable, wrong model ID, quiet hours, or the model not qualified (Settings → Model qualification). |
-| Audits on a large server fail as the scan starts (`Too many open files` or `Resource temporarily unavailable` in `journalctl --user -n 100`) | Too many scan workers for the sandbox limits. Set **Settings → Performance** to Auto or a lower number, and remove a high `workers` value from `limits.json`. |
+| Audits on a large server fail as the scan starts (`Too many open files` or `Resource temporarily unavailable` in `journalctl --user -n 100`) | The worker count needs more than the system allows. Check `systemctl --user show -p TasksMax -p LimitNOFILE user@$(id -u).service` and `systemctl show -p TasksMax user-$(id -u).slice`, then lower **Settings → Performance** or raise those limits. |
 | Forgotten unlock password | `.venv/bin/auditor clear-password` |
 | Port already in use | Install with `--port` and another port. |
 

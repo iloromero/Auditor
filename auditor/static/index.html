@@ -329,9 +329,11 @@
       <fieldset>
         <legend>File scan</legend>
         <label><span class="label-text">Scan workers <button type="button" class="info" data-info="scan-workers"><span aria-hidden="true">i</span></button></span>
-          <select name="scan_workers" id="scan-workers"></select>
+          <select id="scan-mode"><option value="auto">Auto</option><option value="fixed">Fixed number</option></select>
         </label>
+        <label id="scan-count-row" hidden>Number of workers <input type="number" id="scan-count" min="1" step="1" required></label>
         <p id="performance-help" class="filter-help"></p>
+        <p id="performance-warning" class="notice" role="status"></p>
       </fieldset>
       <p id="performance-error" class="notice" role="alert"></p>
       <div class="actions">

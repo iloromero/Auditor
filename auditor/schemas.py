@@ -55,12 +55,14 @@ class PerformanceView(PerformanceSettings):
     auto_workers: int = Field(description="Workers Auto uses on this computer: the capped default, or the `workers` value of limits.json when set.",
                               examples=[16])
     auto_cap: int = Field(description="The most workers Auto ever picks, however many CPUs there are.", examples=[AUTO_WORKER_CAP])
-    max_workers: int = Field(description="The highest fixed worker count allowed, set by the scan sandbox's open-file and process limits.",
+    max_workers: int = Field(description="The highest fixed worker count allowed. The scan sandbox's open-file and task limits grow with the count.",
                              examples=[MAX_WORKERS])
     effective_workers: int = Field(description="Workers the next audit will start, before any reduction for audits with fewer files.",
                                    examples=[16])
     worker_memory_mib: int = Field(description="Memory limit of each worker in MiB; the scan's total memory limit grows with the worker count.",
                                    examples=[2048])
+    memory_mib: int | None = Field(default=None, description="Physical memory of this computer in MiB, or null when unknown. The dashboard warns when the scan's memory limit for the next audit is larger.",
+                                   examples=[131072])
 
 
 class LockView(LockSettings):

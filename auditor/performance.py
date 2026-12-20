@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from .config import AUTO_WORKER_CAP, MAX_WORKERS, Paths, available_cpus, read_json, write_json
 from .schemas import PerformanceSettings, PerformanceView
 
@@ -28,10 +30,17 @@ def scan_workers(paths: Paths, requested: int | None = None) -> int:
     return max(1, min(count, MAX_WORKERS))
 
 
+def physical_memory_mib() -> int | None:
+    try:
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 1024**2
+    except (OSError, ValueError):
+        return None
+
+
 def performance_view(paths: Paths, settings: PerformanceSettings | None = None) -> PerformanceView:
     settings = settings or saved_performance(paths)
     auto = auto_count(paths)
     return PerformanceView(scan_workers=settings.scan_workers, cpus=available_cpus(), auto_workers=auto,
                            auto_cap=AUTO_WORKER_CAP, max_workers=MAX_WORKERS,
                            effective_workers=settings.scan_workers or auto,
-                           worker_memory_mib=paths.limits().worker_memory_mib)
+                           worker_memory_mib=paths.limits().worker_memory_mib, memory_mib=physical_memory_mib())
