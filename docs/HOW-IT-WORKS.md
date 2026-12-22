@@ -77,9 +77,9 @@ Auditor ships with no model servers configured. Use **Settings → Models** to c
 ```json
 {
   "primary": {"host": "127.0.0.1", "port": 8000, "model": "your-model-id", "protocol": "openai"},
-  "helper1": {"host": "192.0.2.20", "port": 11434, "model": "your-helper-id", "protocol": "ollama",
+  "helper1": {"host": "127.0.0.1", "port": 11434, "model": "your-helper-id", "protocol": "ollama",
               "enabled": true, "quiet_start": "23:00", "quiet_end": "01:00"},
-  "helper2": {"host": "10.0.0.5", "port": 8080, "model": "small-model-id", "enabled": true, "key_file": "helper2.key"},
+  "helper2": {"host": "127.0.0.1", "port": 8080, "model": "small-model-id", "enabled": true, "key_file": "helper2.key"},
   "primary_concurrency": 2
 }
 ```
@@ -91,7 +91,7 @@ Auditor ships with no model servers configured. Use **Settings → Models** to c
 - **Hidden folders.** The model-discovery sandbox cannot see Target. List any other folders it must not see (for example a holding folder for real input) in `.private/protected-paths.txt`, one absolute path per line.
 - **Discover local models** checks the configured endpoints and common model ports (11434, 8000, 8080, 1234, 5000, 5001) on loopback and recently seen private-network neighbors. Select a result, fill a slot, and save.
 
-Each slot uses the lowest of its Requested lanes, its Server capacity (when filled in), the limit the server advertises (asked when an audit or qualification starts) and 8; an Ollama server gets one lane unless Server capacity says more. Settings apply to the next audit or review resume. The primary model must support tool calls; it takes escalations, second opinions, correlation and any task no helper qualified for. Helper 1 is the first-pass judge for the task types it qualified for; Helper 2 takes short credential and email tasks. A model is used for a task type only after it qualifies on this installation: **Settings → Model qualification → Run qualification** tests every configured slot in the background (or run `scripts/qualify_models.py`). The test set is built in (synthetic real and fake examples); `scripts/qualification_set.py --corpus … --ground-truth …` can add items from your own test corpus; `.venv/bin/auditor test-set` lists every example in the set in use (`--built-in` for only the synthetic ones). Time per item is measured from wall time, so it includes the endpoint's parallel lanes. Results live in `state/qualification-v2.json` only, so a fresh install starts with none, and results for a model a slot no longer runs are shown as not used. Models can never lower protected findings.
+Each slot uses the lowest of its Requested lanes, its Server capacity (when filled in), the limit the server advertises (asked when an audit or qualification starts) and 8; an Ollama server gets one lane unless Server capacity says more. Settings apply to the next audit or review resume. The primary model must support tool calls; it takes escalations, second opinions, correlation and any task no helper qualified for. Helper 1 is the first-pass judge for the task types it qualified for; Helper 2 takes short credential and email tasks. A model is used for a task type only after it qualifies on this installation: **Settings → Model qualification → Run qualification** tests the primary model and enabled helpers in the background (or run `scripts/qualify_models.py`). The test set is built in (synthetic real and fake examples); `scripts/qualification_set.py --corpus … --ground-truth …` can add items from your own test corpus; `.venv/bin/auditor test-set` lists every example in the set in use (`--built-in` for only the synthetic ones). Time per item is measured from wall time, so it includes the endpoint's parallel lanes. Results live in `state/qualification-v2.json` only, so a fresh install starts with none, and results for a model a slot no longer runs are shown as not used. Models can never lower protected findings.
 
 Refresh the Public Suffix List and the OSV advisory snapshots outside an audit. For a single ecosystem, repeat `--ecosystem` as needed:
 

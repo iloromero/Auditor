@@ -38,13 +38,13 @@ def test_dashboard_is_passwordless_and_locks(corpus):
 
 def test_optional_unlock_password(corpus, monkeypatch):
     root, paths = corpus
-    monkeypatch.setenv("AUDITOR_HTTPS_URL", "https://auditor.example.test:18113/")
+    monkeypatch.setenv("AUDITOR_HTTPS_URL", "https://auditor.example.test:8443/")
     route = "/api/settings/lock/password"
     with TestClient(create_app(paths, root), base_url="https://testserver") as client, \
             TestClient(create_app(paths, root), base_url="https://testserver") as other:
         headers = unlock(client)
         unlock(other)
-        assert client.get("/api/settings/lock").json()["https_url"] == "https://auditor.example.test:18113/"
+        assert client.get("/api/settings/lock").json()["https_url"] == "https://auditor.example.test:8443/"
         assert client.put(route, headers=headers, json={"new_password": "short"}).status_code == 422
         saved = client.put(route, headers=headers, json={"new_password": "fixture unlock words"})
         assert saved.status_code == 200 and saved.json()["password_required"] is True
@@ -259,3 +259,16 @@ def test_false_positive_rules_verdict_override_and_comparison(corpus):
         headers = {**origin, "X-Auditor-CSRF": session["csrf"]}
         assert client.delete(f"/api/settings/suppressions/{rule['id']}", headers=headers).status_code == 200
         assert client.get("/api/settings/suppressions").json()["items"] == []
+
+
+def test_damaged_lock_requires_local_recovery(corpus):
+    root, paths = corpus
+    paths.prepare()
+    lock = paths.state / "unlock-password.json"
+    with TestClient(create_app(paths, root), base_url="https://testserver") as client:
+        for damaged in ("{", "null", "{}", '{"argon2": "invalid"}'):
+            lock.write_text(damaged)
+            assert client.get("/api/settings/lock").json()["password_required"]
+            assert client.post("/api/login", headers=ORIGIN).status_code == 401
+        lock.unlink()
+        unlock(client)

@@ -14,20 +14,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import threading
 import time
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .config import Paths, read_json
 from .detect import SEVERITIES
-from .judge import CONFIRMABLE, DEFINITIVE, PROTECTED, TASK_SHORT, TASK_TYPES, build_task, needs_context, sanitize_reason, task_type
+from .judge import CONFIRMABLE, DEFINITIVE, PROTECTED, TASK_SHORT, TASK_TYPES, build_task, sanitize_reason
 from .model import HELPER1, HELPER2, PRIMARY, SLOTS, EndpointClient, ModelError, configured, effective_lanes, helper_endpoints
 from .placeholder import NOT_SENSITIVE, PLACEHOLDER, REAL, REVIEW
 
@@ -160,7 +158,7 @@ class ReviewRunner:
         assigned = {primary.serving_address}
         for helper in helper_endpoints(configuration):
             settings = configuration.get(SLOTS[helper.name], {})
-            if not settings.get("enabled", True):
+            if settings.get("enabled") is not True:
                 self.job["models"][helper.name] = f"{helper.model} · disabled in settings"
                 continue
             if helper.serving_address in assigned:

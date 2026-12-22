@@ -1,4 +1,4 @@
-"""Qualify each configured local model per task type on the labeled set; see auditor/qualify.py.
+"""Qualify the primary model and enabled helpers per task type on the labeled set; see auditor/qualify.py.
 
     .venv/bin/python scripts/qualify_models.py [--models "Primary,Helper 1"] [--cap 170] [--only credential,email]
 
@@ -21,7 +21,7 @@ from auditor.qualify import RESULT_FILE, SET_FILE, run  # noqa: E402
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--models", default="", help="Comma-separated slots to qualify (default: every configured slot).")
+    parser.add_argument("--models", default="", help="Comma-separated slots to qualify (default: primary and enabled helpers).")
     parser.add_argument("--cap", type=int, default=170)
     parser.add_argument("--only", default="", help="Comma-separated task types to re-run; other results are kept.")
     args = parser.parse_args()

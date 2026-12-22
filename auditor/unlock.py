@@ -23,11 +23,16 @@ HASHER = PasswordHasher()
 
 
 def current(paths: Paths) -> str | None:
+    """Only an absent file means passwordless. An empty digest blocks login until local recovery."""
+    missing = object()
     try:
-        digest = read_json(paths.state / FILE, {}).get("argon2")
-    except (OSError, ValueError, AttributeError):
+        data = read_json(paths.state / FILE, missing)
+    except (OSError, ValueError):
+        return ""
+    if data is missing:
         return None
-    return digest if isinstance(digest, str) and digest.startswith("$argon2") else None
+    digest = data.get("argon2") if isinstance(data, dict) else None
+    return digest if isinstance(digest, str) and digest.startswith("$argon2") else ""
 
 
 def required(paths: Paths) -> bool:
@@ -59,7 +64,7 @@ def verify(paths: Paths, password: str | None) -> bool:
     digest = current(paths)
     if digest is None:
         return True
-    if not password or len(password) > MAXIMUM:
+    if not digest or not password or len(password) > MAXIMUM:
         return False
     try:
         return HASHER.verify(digest, password)

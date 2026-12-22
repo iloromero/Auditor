@@ -88,7 +88,7 @@ git clone https://github.com/iloromero/Auditor.git
 cd Auditor
 ```
 
-Use a disk with room for the files you want to audit: they are copied into `Auditor/Target`.
+Choose a path containing only letters, numbers, slashes, dots, underscores, plus signs and hyphens so the systemd sandbox can use it. Use a disk with room for the files you want to audit: they are copied into `Auditor/Target`.
 
 ## 4. Run the installer
 
@@ -96,7 +96,7 @@ Use a disk with room for the files you want to audit: they are copied into `Audi
 scripts/install.sh
 ```
 
-The installer runs as your user and is safe to run again; it skips work that is already done. It goes through
+Run the installer and service under the same Linux account with the same home directory. The installer runs as your user and is safe to run again; it skips work that is already done. It goes through
 five steps:
 
 1. **Folders**: it creates `Target/` (input), `Output/` (Word reports), `state/` (audits and settings), `.private/`
@@ -120,17 +120,17 @@ At the end it prints the dashboard's address.
 | Option | Default | Meaning |
 |---|---|---|
 | `--port N` | `8113` | Port the dashboard listens on. |
-| `--listen ADDRESS` | `0.0.0.0` | Address to listen on. `0.0.0.0` accepts connections from your network; `127.0.0.1` accepts only this machine. |
+| `--listen ADDRESS` | `127.0.0.1` | IPv4 address to listen on. `0.0.0.0` accepts connections from your network; `127.0.0.1` accepts only this machine. |
 | `--tls self-signed` | yes | Serve HTTPS directly with the generated certificate. Browsers warn once about it (see section 7). |
 | `--tls proxy` | | Serve plain HTTP on the port for a reverse proxy on **the same machine** that provides HTTPS (see section 8). |
-| `--https-url URL` | the machine's first IP | The address people use to reach the dashboard. The lock screen links to it when someone opens the plain-HTTP address. |
+| `--https-url URL` | the listening address for self-signed TLS | The address people use to reach the dashboard. The lock screen links to it when someone opens the plain-HTTP address. |
 | `--no-units` | | Prepare everything but do not install or start the systemd units. |
 
 Examples:
 
 ```bash
-scripts/install.sh                                     # HTTPS on port 8113, reachable from your network
-scripts/install.sh --listen 127.0.0.1                  # only from this machine
+scripts/install.sh                                     # HTTPS on port 8113, local access only
+scripts/install.sh --listen 0.0.0.0                    # all IPv4 interfaces, only on a restricted network
 scripts/install.sh --port 9443                         # another port
 scripts/install.sh --tls proxy --listen 127.0.0.1 --https-url https://auditor.example.test/   # behind Caddy or nginx
 ```
@@ -170,14 +170,13 @@ or findings. Run it when no audit is in progress; the dashboard and report show 
 
 ## 7. Open the dashboard
 
-Open the address the installer printed, for example `https://192.0.2.20:8113/`, from any browser that can reach
-the machine.
+Open the address the installer printed. The default is `https://127.0.0.1:8113/` on the computer running Auditor.
 
 - **Certificate warning.** With the default self-signed certificate, the browser warns the first time. Check that the
   address is right and continue. To stop the warning permanently, import `.private/tls.crt` into the trust store of
   the browser or operating system you use. If the machine's name or IP address changes, delete `.private/tls.key`
   and `.private/tls.crt` and run the installer again to issue a new certificate.
-- **Firewall.** If another machine cannot connect, allow the port, for example `sudo ufw allow 8113/tcp`.
+- **Network access.** Set an unlock password locally before changing the listener. Limit firewall access to trusted clients. Anyone who can reach a passwordless dashboard can view findings and delete input.
 - **Unlock.** The dashboard opens on its lock screen. Press **Unlock**. By default there is no password (see
   section 8).
 - **HTTPS only.** The dashboard refuses to work over plain HTTP. Opened over HTTP, it shows a link to the HTTPS
@@ -322,7 +321,7 @@ Set them up in **Settings → Models**:
 - **Quiet hours** (optional): a daily window when the model gets no work. In the primary model's quiet hours, AI
   review pauses and can be resumed afterwards.
 
-**Qualify the models.** A model judges a type of finding only after it proves itself on a labeled test set: it must
+**Qualify the models.** Only the primary model and enabled helpers receive qualification examples. For file-based settings, include `"enabled": true` on each helper you want to use for qualification and review. A model judges a type of finding only after it proves itself on a labeled test set: it must
 hide only fake data (precision at least 97%) and keep real issues (recall at least 95%). Open **Settings → Model
 qualification** and press **Run qualification**. It takes a few minutes per model, runs in the background, never reads
 `Target`, and blocks audits while it runs. Run it again whenever you change a model.
@@ -341,9 +340,9 @@ Settings can also be written to `~/.config/auditor/models.json` (Settings takes 
 ```json
 {
   "primary": {"host": "127.0.0.1", "port": 8000, "model": "your-model-id", "protocol": "openai"},
-  "helper1": {"host": "192.0.2.20", "port": 11434, "model": "your-helper-id", "protocol": "ollama", "enabled": true,
+  "helper1": {"host": "127.0.0.1", "port": 11434, "model": "your-helper-id", "protocol": "ollama", "enabled": true,
               "quiet_start": "23:00", "quiet_end": "06:00"},
-  "helper2": {"host": "10.0.0.5", "port": 8080, "model": "small-model-id", "enabled": true, "key_file": "helper2.key"},
+  "helper2": {"host": "127.0.0.1", "port": 8080, "model": "small-model-id", "enabled": true, "key_file": "helper2.key"},
   "primary_concurrency": 2
 }
 ```
@@ -464,7 +463,7 @@ Settings → Performance takes precedence over it, and neither can exceed 256. S
 
    Check each command succeeded before continuing. Treat these backups as sensitive because they contain reports, keys and settings.
 
-4. Update the checkout and reinstall the pinned Python packages. Reuse your original installer options from section 4. The first command after the merge below applies to default HTTPS installations. For a proxy or custom listener, **replace** that installer line with your original options. The installer rewrites and starts the user units.
+4. Update the checkout and reinstall the pinned Python packages. Reuse your original installer options from section 4. The first command after the merge below applies to default HTTPS installations. For a proxy or custom listener, **replace** that installer line with your original options. The installer rewrites and restarts both user units. Older releases listened on all interfaces by default. To keep remote access, explicitly specify the desired IPv4 address with `--listen` or use a local reverse proxy.
 
    ```bash
    git merge --ff-only origin/main
@@ -558,7 +557,7 @@ journalctl --user -u auditor-web.service -n 50
 
 ```bash
 .venv/bin/python -m pytest -q tests                 # unit and integration tests, synthetic data only (about 2 minutes)
-cd scripts && ../.venv/bin/python check_browser_v3.py && ../.venv/bin/python check_browser_v2.py   # needs Google Chrome
+cd scripts && ../.venv/bin/python check_browser_v3.py && ../.venv/bin/python check_browser_v2.py   # needs Chrome or Chromium
 ```
 
 - One test watches the scanner for network calls with `strace` (`sudo apt install strace`); without it, that test

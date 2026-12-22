@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import pwd
 import re
 import secrets
 import stat
@@ -40,7 +39,7 @@ CORPUS_SCOPE = "Test corpus"
 FIXTURES = BASE / "tests" / "fixtures"
 PYTHON = BASE / ".venv" / "bin" / "python"
 REFERENCE = BASE / "tools" / "reference"
-OPERATOR_CONFIG = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".config" / "auditor"
+OPERATOR_CONFIG = Path.home() / ".config" / "auditor"
 JOB_ID = re.compile(r"[0-9a-f]{24}\Z")
 # Auto never starts more scan workers than this, however many CPUs the machine has.
 AUTO_WORKER_CAP = 16
@@ -84,7 +83,10 @@ def cgroup_cpu_limit(membership: Path = Path("/proc/self/cgroup"), mount: Path =
 
 def available_cpus() -> int:
     """Logical CPUs this process may run on: its CPU affinity, reduced by any container or cgroup CPU quota."""
-    count = len(os.sched_getaffinity(0))
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 1
     try:
         quota = cgroup_cpu_limit()
     except ValueError:

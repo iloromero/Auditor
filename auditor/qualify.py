@@ -106,13 +106,15 @@ def now() -> str:
 
 def run(paths: Paths, items: list[dict], outputs: list[Path], *, models: list[str] | None = None, cap: int = 170,
         only: set[str] | None = None, status: Path | None = None) -> dict:
-    """Qualify the configured slots on items and write the report to every path in outputs."""
+    """Qualify the primary model and enabled helpers on items and write the report to every path in outputs."""
     only = only or set()
     chosen = sample(items, cap)
     primary, primary_lanes, _, configuration = configured(paths)
     # The same lanes an audit would use: settings now, the server's advertised limit once it is reached.
     plan = {PRIMARY: (primary, primary_lanes, False, TASK_TYPES)}
     for helper in helper_endpoints(configuration):
+        if configuration[SLOTS[helper.name]].get("enabled") is not True:
+            continue
         short = helper.name == HELPER2
         plan[helper.name] = (helper, configuration.get(SLOTS[helper.name], {}).get("lanes", 1), short,
                              tuple(sorted(SHORT_TYPES)) if short else TASK_TYPES)

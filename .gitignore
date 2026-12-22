@@ -12,3 +12,11 @@
 /tools/tldextract-cache/
 .pytest_cache/
 __pycache__/
+# Local development and operator credentials
+/.env
+/.env.*
+/.vscode/
+/.idea/
+/.ruff_cache/
+*.key
+*.pem

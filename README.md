@@ -47,8 +47,9 @@ scripts/install.sh                         # environment, Gitleaks, keys and the
 cp -r /path/to/copy-of-files Target/       # what to audit
 ```
 
-Open the address the installer prints (for example `https://192.0.2.20:8113/`), press **Unlock**, then
-**New audit**.
+Open `https://127.0.0.1:8113/` on the same computer, press **Unlock**, then **New audit**.
+The dashboard listens locally by default. Before allowing network access, set a password in **Settings → Screen lock**
+and follow the [network setup guide](docs/SETUP.md#4-run-the-installer).
 
 The full guide, [docs/SETUP.md](docs/SETUP.md), covers requirements and system packages, installer options,
 certificates, reverse proxies, passwords, local AI models and qualification, deep database mode, offline

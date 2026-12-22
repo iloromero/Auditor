@@ -11,12 +11,15 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 import httpx
 from websockets.sync.client import connect
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from auditor.config import BASE, FIXTURES, PYTHON, Paths
 from auditor.jobs import list_jobs
@@ -27,9 +30,9 @@ MRN = "QMR-0048213"
 
 
 def run(screenshot=None):
-    chrome = shutil.which("google-chrome")
+    chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
     if not chrome:
-        raise RuntimeError("Chrome is required for the dashboard end-to-end test")
+        raise RuntimeError("Chrome or Chromium is required for the dashboard end-to-end test")
     with tempfile.TemporaryDirectory(prefix="browser-v3-", dir=FIXTURES) as temporary:
         fixture = Path(temporary)
         inputs = fixture / "inputs"

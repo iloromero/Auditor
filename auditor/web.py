@@ -21,7 +21,7 @@ from . import custom_rules, pattern_test
 from . import unlock as unlock_password
 import os
 from datetime import datetime, timezone
-from .config import BASE, TARGET, Paths, installation_paths, read_json, write_json
+from .config import TARGET, Paths, installation_paths, read_json, write_json
 from .detect import CATEGORIES, SEVERITIES
 from .evidence_source import RestoreUnavailable, display_paths, needs_path_lookup, query_source
 from .findings import HIDDEN, LABELS, VISIBLE, category_totals, comparison, groups, severity as finding_severity, verdict as finding_verdict, verdict_counts
@@ -212,7 +212,7 @@ def create_app(paths: Paths | None = None, root: LocalPath = TARGET, *, fixture_
         return Response((ASSETS / "fonts" / name).read_bytes(), media_type="font/woff2")
 
     @auth.post("/api/login", summary="Unlock the dashboard", operation_id="login",
-               description="Starts a short-lived operator session: sets a Secure, HttpOnly, SameSite=strict cookie and returns the session's CSRF token. Without an unlock password (the default) anyone who can reach the HTTPS address can unlock; when one is set in Settings → Screen lock, the body must carry it. Requires the dashboard's own HTTPS origin. Replaces the caller's previous session; not idempotent. Returns 401 for a wrong password and 429 after repeated failures (6 per address or 30 in total per 5 minutes).",
+               description="Starts a short-lived operator session: sets a Secure, HttpOnly, SameSite=strict cookie and returns the session's CSRF token. Without an unlock password (the default) anyone who can reach the HTTPS address can unlock; when one is set in Settings → Screen lock, the body must carry it. Requires the dashboard's own HTTPS origin. Replaces the caller's previous session; not idempotent. Returns 401 for a wrong password or damaged password file and 429 after repeated failures (6 per address or 30 in total per 5 minutes).",
                responses=error_docs(401, 403, 429))
     def login(request: Request, response: Response, body: UnlockRequest | None = None) -> SessionView:
         origin(request)
@@ -338,7 +338,7 @@ def create_app(paths: Paths | None = None, root: LocalPath = TARGET, *, fixture_
             return {key: job["comparison"][key] for key in ("new", "fixed", "unchanged", "previous_id", "previous_started")
                     if key in job["comparison"]}
         earlier = [item for item in list_jobs(get_paths()) if item["scope"] == job["scope"]
-                   and item["started"] < job["started"] and item["status"] not in ACTIVE]
+                   and datetime.fromisoformat(item["started"]) < datetime.fromisoformat(job["started"]) and item["status"] not in ACTIVE]
         if not earlier:
             return None
         try:
@@ -836,7 +836,7 @@ def create_app(paths: Paths | None = None, root: LocalPath = TARGET, *, fixture_
                              set_size=data.get("set_size", 0), corpus_items=corpus, models=models, **common)
 
     @settings.post("/qualification/run", summary="Run model qualification", operation_id="run_qualification", status_code=202,
-                   description="Starts qualification in the background on the configured model servers: each model answers the labeled test set (state/qualification-set.json, which scripts/qualification_set.py writes, or the built-in synthetic set when none exists; Target is never read) and is enabled per task type only if it meets the thresholds. Results replace the previous ones for the slots tested, so speed and accuracy reflect this installation. Holds the audit lock while it runs, so audits cannot start meanwhile. Requires HTTPS, an operator session and CSRF token. Returns 409 while an audit or another qualification runs and 422 when no primary model is configured.",
+                   description="Starts a new background qualification run on the primary server and enabled helpers. Each model answers the labeled test set (state/qualification-set.json, which scripts/qualification_set.py writes, or the built-in synthetic set when none exists; Target is never read) and is enabled per task type only if it meets the thresholds. Results replace the previous ones for the slots tested, so speed and accuracy reflect this installation. Holds the audit lock while it runs, so audits cannot start meanwhile. Requires HTTPS, an operator session and CSRF token. Returns 409 while an audit or another qualification runs and 422 when no primary model is configured.",
                    dependencies=[Depends(mutation)], responses=error_docs(401, 403, 409, 422, 503))
     def run_qualification() -> QualificationStarted:
         from .qualify import run_status

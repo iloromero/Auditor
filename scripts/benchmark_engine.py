@@ -1,10 +1,13 @@
 """Compare parser work on generated many-file and nested-archive fixtures."""
 
 import io
+import sys
 import tempfile
 import time
 import zipfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from auditor.config import BASE, FIXTURES, Paths
 from auditor.jobs import new_id, scan

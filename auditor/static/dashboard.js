@@ -303,7 +303,7 @@ function quietRow(key, values) {
   row.append(title, pair);
   return row;
 }
-const fieldExamples = {host: "e.g. 127.0.0.1 or 192.168.1.20", model: "e.g. the model ID your server lists", key_file: "e.g. primary.key"};
+const fieldExamples = {host: "e.g. 127.0.0.1 or a private IPv4 address", model: "e.g. the model ID your server lists", key_file: "e.g. primary.key"};
 const protocols = [["openai", "OpenAI-compatible"], ["ollama", "Ollama"]];
 let discoveredModels = [];
 let discoveryRequest = 0;

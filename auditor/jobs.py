@@ -12,7 +12,6 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from .config import CORPUS, CORPUS_SCOPE, FIXTURES, JOB_ID, TARGET, Paths, approved_root, read_json, write_json
 from .isolation import worker_process
@@ -27,7 +26,6 @@ from .performance import scan_workers
 
 ACTIVE = {"Preparing", "Running", "Reviewing"}
 FINISHED = {"Complete", "Incomplete", "Finalized without model review", "Canceled"}
-TIMEZONE = ZoneInfo("America/New_York")
 
 
 class Busy(Exception):
@@ -39,7 +37,7 @@ class InvalidJob(Exception):
 
 
 def timestamp() -> str:
-    return datetime.now(TIMEZONE).isoformat(timespec="seconds")
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def new_id() -> str:
@@ -81,7 +79,7 @@ def list_jobs(paths: Paths):
                 summaries.append({name: job.get(name) for name in (
                     "id", "scope", "status", "started", "ended", "report", "phases",
                 )})
-    return sorted(summaries, key=lambda job: (job["started"], job["id"]), reverse=True)
+    return sorted(summaries, key=lambda job: (datetime.fromisoformat(job["started"]), job["id"]), reverse=True)
 
 
 def preview(paths: Paths, root: Path) -> dict:
@@ -137,7 +135,7 @@ def maintenance(paths: Paths, retention: int) -> None:
             stale["ended"] = timestamp()
             save(paths, stale)
         if job["report"]:
-            age = datetime.now(TIMEZONE) - datetime.fromisoformat(job["started"])
+            age = datetime.now().astimezone() - datetime.fromisoformat(job["started"])
             if age.days >= retention:
                 old = load_job(paths, job["id"])
                 path = report_file(paths, old)
@@ -416,7 +414,7 @@ def compare_previous(paths: Paths, job: dict) -> None:
     from .findings import comparison
 
     earlier = [item for item in list_jobs(paths) if item["scope"] == job["scope"] and item["id"] != job["id"]
-               and item["started"] < job["started"] and item["status"] not in ACTIVE]
+               and datetime.fromisoformat(item["started"]) < datetime.fromisoformat(job["started"]) and item["status"] not in ACTIVE]
     for candidate in earlier[:1]:
         try:
             previous = load_job(paths, candidate["id"])

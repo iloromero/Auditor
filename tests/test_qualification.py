@@ -54,12 +54,15 @@ def test_fresh_install_has_no_results_and_runs_qualification_from_settings(corpu
 def test_background_run_builds_the_synthetic_set_and_measures_this_installation(corpus, monkeypatch):
     root, paths = corpus
     paths.prepare()
-    (paths.state / "model-settings.json").write_text(json.dumps(MODELS))
-    # A previous result for a slot that is no longer configured is dropped.
+    # Disabled helpers must never receive qualification items, even if their address is saved.
+    settings = {**MODELS, "helper2": {**MODELS["helper1"], "enabled": False, "port": 11436}}
+    (paths.state / "model-settings.json").write_text(json.dumps(settings))
+    # A previous result for a disabled slot is dropped.
     (paths.state / qualify.RESULT_FILE).write_text(json.dumps({"models": {"Helper 2": {"model": "gone", "task_types": {}}}}))
 
     class Client:
         def __init__(self, endpoint, deadline):
+            assert endpoint.port != 11436
             self.endpoint = endpoint
 
         def check_model(self, **_):

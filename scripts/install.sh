@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install Auditor for the current Linux user: Python environment, Gitleaks, folders and systemd user units.
 #
-#   scripts/install.sh [--port 8113] [--listen 0.0.0.0] [--tls self-signed|proxy] [--https-url URL] [--no-units]
+#   scripts/install.sh [--port 8113] [--listen 127.0.0.1] [--tls self-signed|proxy] [--https-url URL] [--no-units]
 #
 #   --tls self-signed  (default) serve HTTPS directly with a certificate generated in .private/.
 #                      Browsers warn once about the self-signed certificate.
@@ -11,12 +11,12 @@
 #
 # Needs: Linux with systemd (user session), Python 3.12, openssl, and either the vendor/wheels folder (offline) or
 # internet access for PyPI and the Gitleaks release. Optional system tools: pdftotext (poppler-utils),
-# tesseract-ocr, bsdtar (libarchive-tools), libmagic, Docker or Podman (deep database mode).
+# tesseract-ocr, bsdtar (libarchive-tools), libmagic, Docker (deep database mode).
 set -euo pipefail
 
-HOME_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+HOME_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
 PORT=8113
-LISTEN=0.0.0.0
+LISTEN=127.0.0.1
 TLS=self-signed
 HTTPS_URL=""
 UNITS=1
@@ -35,12 +35,36 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$TLS" in self-signed|proxy) ;; *) echo "--tls must be self-signed or proxy" >&2; exit 2 ;; esac
+# Paths also appear in space-separated systemd sandbox directives.
+if [[ ! "$HOME_DIR" =~ ^/[[:alnum:]_./+-]+$ ]]; then
+  echo "Use an installation path containing only letters, digits, slash, dot, +, - or underscore." >&2
+  exit 2
+fi
+if [[ ! "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( PORT > 65535 )); then
+  echo "--port must be between 1 and 65535" >&2
+  exit 2
+fi
+if [[ ! "$LISTEN" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+  echo "--listen requires an IPv4 address" >&2
+  exit 2
+fi
+IFS=. read -ra octets <<< "$LISTEN"
+for octet in "${octets[@]}"; do
+  if (( 10#$octet > 255 )) || [[ "$octet" =~ ^0[0-9] ]]; then
+    echo "Invalid IPv4 address for --listen" >&2
+    exit 2
+  fi
+done
+if [[ -n "$HTTPS_URL" && ! "$HTTPS_URL" =~ ^https://[a-zA-Z0-9._-]+(:[0-9]+)?(/[a-zA-Z0-9_./-]*)?$ ]]; then
+  echo "--https-url requires an HTTPS address" >&2
+  exit 2
+fi
 cd "$HOME_DIR"
 umask 077
 
 echo "1/5 Folders"
 mkdir -p Target Output state .private tools/bin tools/reference work
-chmod 700 state .private work
+chmod 700 Output state .private work
 # Per-user private settings: the evidence key and model key files live outside the Auditor folder.
 mkdir -p "$HOME/.config/auditor/keys"
 chmod 700 "$HOME/.config/auditor" "$HOME/.config/auditor/keys"
@@ -126,16 +150,19 @@ fi
 
 SERVER_OPTIONS="--proxy-headers --forwarded-allow-ips 127.0.0.1,::1"
 if [ "$TLS" = self-signed ]; then
-  if [ ! -s .private/tls.key ]; then
+  HOST_IP="$LISTEN"
+  if [ "$HOST_IP" = 0.0.0.0 ]; then
+    HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+  fi
+  if [ ! -s .private/tls.key ] || [ ! -s .private/tls.crt ]; then
     NAME="$(hostname -f 2>/dev/null || hostname)"
-    IPS="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9.]+$' | sed 's/^/IP:/' | paste -sd, -)"
+    IPS="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9.]+$' | sed 's/^/IP:/' | paste -sd, - || true)"
     openssl req -x509 -newkey rsa:3072 -nodes -days 825 -subj "/CN=$NAME" \
       -addext "subjectAltName=DNS:$NAME,DNS:localhost,IP:127.0.0.1${IPS:+,$IPS}" \
       -keyout .private/tls.key -out .private/tls.crt 2>/dev/null
     chmod 600 .private/tls.key .private/tls.crt
   fi
   SERVER_OPTIONS="--ssl-keyfile $HOME_DIR/.private/tls.key --ssl-certfile $HOME_DIR/.private/tls.crt"
-  HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
   [ -n "$HTTPS_URL" ] || HTTPS_URL="https://${HOST_IP:-localhost}:$PORT/"
 fi
 ENVIRONMENT=""
@@ -150,9 +177,10 @@ if [ "$UNITS" = 1 ]; then
   sed -e "s#@LISTEN@#$LISTEN:$PORT#" -e '/^# Template:/d' systemd/auditor-web.socket > "$UNIT_DIR/auditor-web.socket"
   chmod 644 "$UNIT_DIR/auditor-web.service" "$UNIT_DIR/auditor-web.socket"
   systemctl --user daemon-reload
-  systemctl --user enable --now auditor-web.socket
-  systemctl --user restart auditor-web.service 2>/dev/null || true
-  echo "    Installed. Keep it running after logout with: loginctl enable-linger $USER (needs an administrator once)."
+  # Rebind the socket on upgrades too. An already active socket keeps its old listener.
+  systemctl --user enable auditor-web.socket
+  systemctl --user restart auditor-web.socket auditor-web.service
+  echo "    Installed. Keep it running after logout with: loginctl enable-linger ${USER:-$(id -un)} (needs an administrator once)."
 fi
 echo
 echo "Done. Put files to audit in $HOME_DIR/Target and open ${HTTPS_URL:-the HTTPS address of your reverse proxy}."
